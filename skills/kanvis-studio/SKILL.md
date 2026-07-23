@@ -21,8 +21,6 @@ Use the Kanvis Studio interface and its internal VisualHyper MCP contracts inste
 4. Confirm that the top-level “视频工作台” view is active. If the page opens on “创作中心”, switch to “视频工作台” before handing control to the user.
 5. Keep the workbench tab as a deliverable tab and report the resolved project file.
 
-`open_visualhyper_panel` is a compatibility/debug-only native MCP Widget entry. Never use it for ordinary “open workbench” or “open editing project” requests. Use it only when the user explicitly asks for the native MCP Widget.
-
 ## Work with a project
 
 - Call `create_visualhyper_project` only when no project exists or the user explicitly wants a new project.
