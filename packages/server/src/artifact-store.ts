@@ -11,10 +11,12 @@ import {
   updateArtifactLayer,
   updateArtifactParameter,
   visualArtifactSchema,
+  visualHyperProjectSchema,
   type EditableLayer,
   type EditableLayerPatch,
   type EditableParameterValue,
   type VisualArtifact,
+  type VisualHyperProject,
 } from "@visualhyper/core";
 import { patchHyperFramesCardTimingHtml, writeLayoutOverrides } from "@visualhyper/hyperframes-adapter";
 
@@ -28,6 +30,84 @@ const MEDIA_KINDS = new Set<EditableLayer["kind"]>(["video", "audio", "image"]);
 const BASE_EDITABLE_PROPS: EditableLayer["allowedEdits"] = ["startFrame", "durationFrames", "x", "y", "width", "height", "rotation", "opacity", "visible", "locked"];
 const TIMING_EDITABLE_PROPS: EditableLayer["allowedEdits"] = ["startFrame", "durationFrames"];
 const TEXT_EDITABLE_PROPS: EditableLayer["allowedEdits"] = ["text"];
+
+/**
+ * 从 project 数据生成时间线图层（fallback），确保每次打开都有时间线。
+ * - scenes → motion-graphic 图层
+ * - assets (video/audio) → video/audio 图层
+ */
+function synthesizeLayersFromProject(artifact: VisualArtifact, project: VisualHyperProject): VisualArtifact {
+  if (artifact.editableLayers.length > 0) return artifact;
+  const fps = artifact.canvas?.fps ?? project.settings.fps ?? 30;
+  const width = artifact.canvas?.width ?? project.settings.width ?? 1920;
+  const height = artifact.canvas?.height ?? project.settings.height ?? 1080;
+  const sceneTotalFrames = project.scenes.reduce((total, scene) => total + (scene.durationMs ? Math.round(scene.durationMs * fps / 1000) : 0), 0);
+  const mediaMaxFrames = project.assets
+    .filter((asset) => asset.kind === "video" || asset.kind === "audio")
+    .reduce((max, asset) => {
+      if (!asset.durationMs) return max;
+      return Math.max(max, Math.round(asset.durationMs * fps / 1000));
+    }, 0);
+  const settingsFrames = project.settings.durationMs ? Math.round(project.settings.durationMs * fps / 1000) : 0;
+  // canvas 总帧数：取场景总和 / 媒体最大 / 设置时长 三者的最大值，避免任意图层超出 canvas
+  const totalDurationFrames = Math.max(sceneTotalFrames, mediaMaxFrames, settingsFrames);
+
+  const layers: EditableLayer[] = [];
+  // 从 scenes 生成动画卡图层
+  for (const scene of project.scenes) {
+    const startFrame = layers.length > 0 ? layers[layers.length - 1]!.startFrame + layers[layers.length - 1]!.durationFrames : 0;
+    const sceneDurationFrames = scene.durationMs ? Math.round(scene.durationMs * fps / 1000) : Math.round(totalDurationFrames / Math.max(1, project.scenes.length));
+    layers.push({
+      id: `layer-${scene.id}`,
+      name: scene.name ?? scene.id,
+      kind: "motion-graphic",
+      startFrame,
+      durationFrames: sceneDurationFrames,
+      x: 60,
+      y: 200,
+      width: Math.round(width * 0.5),
+      height: Math.round(height * 0.35),
+      rotation: 0,
+      opacity: 1,
+      visible: true,
+      deleted: false,
+      locked: false,
+      transitionIn: { type: "fade", durationMs: 400 },
+      transitionOut: { type: "fade", durationMs: 400 },
+      allowedEdits: [...BASE_EDITABLE_PROPS],
+    });
+  }
+  // 从 assets 生成视频/音频图层
+  for (const asset of project.assets) {
+    if (asset.kind !== "video" && asset.kind !== "audio") continue;
+    const assetDurationFrames = asset.durationMs
+      ? Math.min(Math.round(asset.durationMs * fps / 1000), totalDurationFrames)
+      : totalDurationFrames;
+    layers.push({
+      id: `layer-${asset.id}`,
+      name: asset.name,
+      kind: asset.kind as "video" | "audio",
+      startFrame: 0,
+      durationFrames: assetDurationFrames,
+      x: asset.kind === "video" ? Math.round(width * 0.6) : 0,
+      y: asset.kind === "video" ? Math.round(height * 0.55) : 0,
+      width: asset.kind === "video" ? Math.round(width * 0.35) : width,
+      height: asset.kind === "video" ? Math.round(height * 0.4) : 100,
+      rotation: 0,
+      opacity: 1,
+      visible: true,
+      deleted: false,
+      locked: false,
+      allowedEdits: [...TIMING_EDITABLE_PROPS, "x", "y", "width", "height", "opacity", "visible", "locked"],
+    });
+  }
+
+  return {
+    ...artifact,
+    canvas: artifact.canvas ?? { width, height, fps, durationFrames: totalDurationFrames },
+    editableLayers: layers,
+  };
+}
 
 function ensureLayerEditability(artifact: VisualArtifact): VisualArtifact {
   let changed = false;
@@ -84,7 +164,20 @@ export class ArtifactStore {
     if (!info.isFile()) throw new Error(`Artifact path is not a file: ${artifactFile}`);
     if (info.size > MAX_ARTIFACT_BYTES) throw new Error(`Artifact exceeds ${MAX_ARTIFACT_BYTES} bytes.`);
 
-    const raw = visualArtifactSchema.parse(JSON.parse(await readFile(artifactFile, "utf8")));
+    let raw = visualArtifactSchema.parse(JSON.parse(await readFile(artifactFile, "utf8")));
+
+    // 如果 editableLayers 为空，尝试从 project.json 生成时间线图层
+    if (raw.editableLayers.length === 0) {
+      try {
+        const projectFile = path.join(this.projectDir, "visualhyper.project.json");
+        const projectRaw = JSON.parse(await readFile(projectFile, "utf8"));
+        const project = visualHyperProjectSchema.parse(projectRaw);
+        raw = synthesizeLayersFromProject(raw, project);
+      } catch {
+        // project.json 不存在或解析失败，保持原样
+      }
+    }
+
     const artifact = ensureLayerEditability(raw);
     const engineProjectDir = assertPathInside(
       this.projectDir,

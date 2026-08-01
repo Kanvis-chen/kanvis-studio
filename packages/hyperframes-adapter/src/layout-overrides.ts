@@ -96,6 +96,19 @@ export const EDITABLE_TEXT_RUNTIME_SOURCE = String.raw`
     target.style.width=layer.width+"px";target.style.height=layer.height+"px";
     target.style.transform="rotate("+layer.rotation+"deg)";
     target.style.opacity=String(layer.opacity);target.style.display=layer.visible?"":"none";
+    if(layer.borderRadius){
+      const br=typeof layer.borderRadius==="number"?layer.borderRadius+"px":String(layer.borderRadius);
+      target.style.borderRadius=br;
+      target.style.overflow="hidden";
+    }
+    if(layer.objectFit){
+      const media=target.tagName==="VIDEO"||target.tagName==="IMG"?target:target.querySelector("video,img");
+      if(media){media.style.objectFit=String(layer.objectFit);if(layer.objectPosition)media.style.objectPosition=String(layer.objectPosition);}
+      target.style.overflow=target.style.overflow||"hidden";
+    }else if(layer.objectPosition){
+      const media=target.tagName==="VIDEO"||target.tagName==="IMG"?target:target.querySelector("video,img");
+      if(media)media.style.objectPosition=String(layer.objectPosition);
+    }
     const text=document.querySelector('[data-editable-text="'+kanvisSafeLayerId(layer.id)+'"]')||(layer.id==="layer-subtitle-band"?document.getElementById("subtitle-text"):null);
     if(text&&typeof layer.text==="string")kanvisSetEditableText(text,layer.text);
   }
@@ -111,6 +124,7 @@ export type LayoutOverrideLayer = {
   id: string; sourceLayerId?: string | undefined; x: number; y: number; width: number; height: number; rotation: number;
   opacity: number; visible: boolean; startFrame?: number | undefined; durationFrames?: number | undefined;
   mediaStartFrame?: number | undefined; text?: string | undefined;
+  borderRadius?: string | undefined; objectFit?: string | undefined; objectPosition?: string | undefined;
 };
 
 export type LayoutOverrides = {
@@ -201,11 +215,14 @@ export function compileLayoutOverrides(input: { editRevision: number; layers: La
   return {
     schemaVersion: LAYOUT_OVERRIDES_VERSION,
     editRevision: input.editRevision,
-    layers: input.layers.map(({ id, sourceLayerId, x, y, width, height, rotation, opacity, visible, startFrame, durationFrames, mediaStartFrame, text }) => ({
+    layers: input.layers.map(({ id, sourceLayerId, x, y, width, height, rotation, opacity, visible, startFrame, durationFrames, mediaStartFrame, text, borderRadius, objectFit, objectPosition }) => ({
       id, ...(sourceLayerId === undefined ? {} : { sourceLayerId }), x, y, width, height, rotation, opacity, visible,
       ...(startFrame === undefined ? {} : { startFrame }), ...(durationFrames === undefined ? {} : { durationFrames }),
       ...(mediaStartFrame === undefined ? {} : { mediaStartFrame }),
       ...(text === undefined ? {} : { text }),
+      ...(borderRadius === undefined ? {} : { borderRadius }),
+      ...(objectFit === undefined ? {} : { objectFit }),
+      ...(objectPosition === undefined ? {} : { objectPosition }),
     })),
   };
 }

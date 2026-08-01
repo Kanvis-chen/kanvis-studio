@@ -20,7 +20,7 @@ function Workspace() {
   return (
     <div className="app-shell">
       <TopBar />
-      <StepRail />
+      {mode === "wizard" ? <StepRail /> : null}
       {mode === "wizard" ? <WizardView /> : <EditorShell />}
     </div>
   );

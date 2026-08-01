@@ -1,72 +1,105 @@
 # Kanvis Studio
 
-Kanvis Studio is the local visual workspace for Agent-generated video projects.
+> Local-first, browser-based video editing workbench with a CapCut-aligned timeline, AI-assisted caption editing, and pluggable render engines.
 
-The workbench exists so users can inspect, correct, and lightly adjust generated projects. It is not the full commercial production backend.
+Kanvis Studio is the standalone editing workbench that powers [Kanvis Video](https://github.com/Kanvis-chen/kanvis-video). It can also be embedded into other applications (Codex plugin, Obsidian plugin coming soon, or any web app via the MCP/HTTP API).
 
-## Launch modes
+## What it does
 
-- **Automatic handoff**: Kanvis Video finishes a render, registers the output artifact, and opens the project in Studio.
-- **Direct open**: invoke `$kanvis-studio` with a recent or explicit project directory.
+- **CapCut-aligned timeline** — always-visible multi-track timeline with drag, trim, ripple delete, magnetic snapping, and J/K/L playback shortcuts
+- **Visual canvas** — selectable, draggable, resizable layers with live preview
+- **Caption editor** — AI-assisted subtitle timing, style presets, and per-word styling
+- **Multi-layer editing** — text, images, video, picture-in-picture, auto-subtitles, zoom effects, transitions
+- **Three creation modes** — faceless animation, avatar presenter, real-footage enhancement
+- **Local-first** — projects stay on your filesystem; no cloud required
+- **Pluggable engines** — HyperFrames adapter built-in; FFmpeg and other renderers can be added
+- **MCP server included** — expose editing operations to any MCP-compatible AI agent
 
-Projects with a native artifact keep editable layers and parameters. MP4-only projects open as flat video outputs and cannot recover already composited layers.
+## Quick start
 
-## Features
-
-- visual canvas with selectable, draggable, and resizable layers;
-- basic multi-track timeline with seek, split, delete, and layer selection;
-- text, position, size, opacity, timing, and effect parameter editing;
-- live preview and rendered-output playback;
-- undo/redo;
-- local project and artifact storage;
-- HyperFrames preview/render adapter;
-- Codex and MCP embedded-app integration;
-- three creation modes: faceless animation, avatar presenter, and real footage enhancement.
-
-## Boundary
-
-This open workbench intentionally stops at basic project inspection and adjustment. It does not include:
-
-- customer project management;
-- batch production queues;
-- account, provider, billing, or publishing operations;
-- private template packs or client assets;
-- team delivery SOPs;
-- commercial Jianying/CapCut draft-package adapters;
-- hosted infrastructure or managed production service.
-
-Those belong in implementation services or separate products once real demand and delivery evidence justify them.
-
-## Development
-
-Requirements:
-
-- Node.js 22 or newer;
-- pnpm 9;
-- HyperFrames only when previewing or rendering a native composition.
+Requirements: Node.js 22+, pnpm 9.
 
 ```bash
 corepack enable
 pnpm install --frozen-lockfile
 pnpm build
-pnpm test
 pnpm start
 ```
 
-Open the URL printed by `pnpm start`. The included privacy-safe fixture provides a small editable project for local verification.
+Open the URL printed in the terminal. A privacy-safe demo fixture is included for local verification.
 
-## Packages
+### Open a project
 
-```text
-packages/core                    project and artifact contracts
-packages/ui                      React editing interface
-packages/server                  project, preview, and render service
-packages/hyperframes-adapter     native engine integration
-packages/digital-human-provider avatar provider boundary
-packages/codex-client            Codex app-server client
-packages/mcp-server              MCP tools and embedded app
+```bash
+# Open a specific project directory
+pnpm start --project /path/to/your/project
+
+# Or open from the MCP/HTTP API
+```
+
+## Architecture
+
+```
+packages/
+├── core/                  # Project & artifact data contracts, operations
+├── ui/                    # React editing interface (timeline, canvas, inspectors)
+├── server/                # HTTP + MCP server, project store, preview manager
+├── hyperframes-adapter/   # HyperFrames render engine integration
+├── mcp-server/            # MCP protocol tools for AI agents
+├── digital-human-provider # Avatar/digital-human provider boundary
+└── codex-client/          # Codex embedded-app client
+```
+
+## Use as a library / embed
+
+### Embed in a web app
+
+The `packages/ui` React components and `packages/server` HTTP API can be composed into larger applications. See `bin/start-panel.mjs` for the standalone entry point.
+
+### MCP integration
+
+The built-in MCP server exposes operations like opening projects, moving clips, trimming, adding layers, and triggering renders. Configure your MCP client to point to:
+
+```json
+{
+  "mcpServers": {
+    "kanvis-studio": {
+      "command": "node",
+      "args": ["./dist/mcp-server.mjs"],
+      "cwd": "/path/to/kanvis-studio"
+    }
+  }
+}
+```
+
+### Obsidian plugin (coming soon)
+
+We are building an Obsidian plugin that embeds Kanvis Studio directly in your vault, so you can create and edit video projects alongside your notes. Star/watch this repo for updates.
+
+## Related projects
+
+- [**Kanvis Video**](https://github.com/Kanvis-chen/kanvis-video) — The end-to-end AI video production Skill (includes Kanvis Studio as its built-in workbench). This is the main project if you want the full AI-powered video workflow.
+
+## What Kanvis Studio does NOT include
+
+This workbench focuses on editing. It intentionally does not include:
+
+- Customer/project management, batch queues, billing, or publishing
+- Commercial CapCut/JianYing draft-package importers
+- Private template packs or client assets
+- Hosted infrastructure or managed production service
+
+Those capabilities live in Kanvis Video or separate commercial offerings.
+
+## Development
+
+```bash
+pnpm install
+pnpm build
+pnpm test        # run unit tests
+pnpm dev         # start dev server with HMR
 ```
 
 ## License
 
-MIT. See `THIRD_PARTY_NOTICES.md` for dependency and reference notices.
+MIT. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for dependency and reference notices.

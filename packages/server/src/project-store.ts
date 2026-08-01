@@ -109,6 +109,16 @@ export class ProjectStore {
     });
   }
 
+  async addAsset(input: { asset: { id: string; kind: "image" | "video" | "audio"; name: string; relativePath: string; mimeType: string; durationMs?: number } }): Promise<VisualHyperProject> {
+    return enqueue(this.projectFile, async () => {
+      const current = await this.load();
+      if (current.assets.some((item) => item.id === input.asset.id)) return current;
+      const project = { ...current, assets: [...current.assets, input.asset], updatedAt: new Date().toISOString(), revision: current.revision + 1 };
+      await atomicWriteJson(this.projectFile, project);
+      return project;
+    });
+  }
+
   async recoverInterruptedJobs(): Promise<VisualHyperProject> {
     return enqueue(this.projectFile, async () => {
       const current = await this.load();

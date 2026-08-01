@@ -312,4 +312,51 @@ describe("ArtifactStore", () => {
     expect(overrides.layers[0]).toMatchObject({ id: "layer-subtitle-band", y: 920 });
     expect(overrides.layers[0]).not.toHaveProperty("text");
   });
+
+  it("synthesizes layers from project.json when artifact has none, and ensures no layer exceeds canvas duration", async () => {
+    const projectDir = await tempProject();
+    await mkdir(path.join(projectDir, "engine"));
+    // artifact 故意留空 editableLayers + canvas，触发 synthesizeLayersFromProject
+    await writeFile(path.join(projectDir, "visualhyper.artifact.json"), JSON.stringify({
+      schemaVersion: "1", artifactId: "artifact-synth", workflowId: "kanvis-motion-explainer", mode: "animation", engine: "hyperframes",
+      projectDir: "engine", compositionId: "main", sourceRevision: 1, editRevision: 0, status: "preview-ready",
+      capabilities: { preview: true, render: true, editableParameters: [] },
+      outputs: [], history: [], redoStack: [], updatedAt: "2026-07-15T00:00:00.000Z",
+    }));
+    // project: 3 个 scene * 4s = 12s，但音频资产 15s，验证 canvas 取最大且音频被裁剪
+    const projectObj = {
+      schemaVersion: "0.1", projectId: "p-synth", revision: 0, status: "planned",
+      createdAt: "2026-07-15T00:00:00.000Z", updatedAt: "2026-07-15T00:00:00.000Z",
+      metadata: { title: "test", description: "d" },
+      source: { kind: "placeholder", title: "x" },
+      settings: { width: 1080, height: 1920, fps: 30, durationMs: 12_000, style: "knowledge-card" },
+      approvals: { coverApprovedAt: null, scriptApprovedAt: null },
+      assets: [{ id: "asset-audio", kind: "audio", name: "audio.wav", relativePath: "audio.wav", mimeType: "audio/wav", durationMs: 15_000 }],
+      tracks: [
+        { id: "track-scenes", kind: "scene", name: "场景", itemIds: ["scene-01", "scene-02", "scene-03"], locked: false, muted: false },
+        { id: "track-audio", kind: "audio", name: "音频", itemIds: ["audio-clip"], locked: false, muted: false },
+      ],
+      scenes: [
+        { id: "scene-01", name: "s1", durationMs: 4000, color: "#000", elements: [{ id: "el-01", name: "t", type: "text", x: 0, y: 0, width: 100, height: 50, scale: 1, rotation: 0, opacity: 1, text: "s1", style: { fontFamily: "sans", fontSize: 16, fontWeight: 400, color: "#fff", textAlign: "left" } }] },
+        { id: "scene-02", name: "s2", durationMs: 4000, color: "#000", elements: [{ id: "el-02", name: "t", type: "text", x: 0, y: 0, width: 100, height: 50, scale: 1, rotation: 0, opacity: 1, text: "s2", style: { fontFamily: "sans", fontSize: 16, fontWeight: 400, color: "#fff", textAlign: "left" } }] },
+        { id: "scene-03", name: "s3", durationMs: 4000, color: "#000", elements: [{ id: "el-03", name: "t", type: "text", x: 0, y: 0, width: 100, height: 50, scale: 1, rotation: 0, opacity: 1, text: "s3", style: { fontFamily: "sans", fontSize: 16, fontWeight: 400, color: "#fff", textAlign: "left" } }] },
+      ],
+      captions: [],
+      audio: [{ id: "audio-clip", assetId: "asset-audio", startMs: 0, durationMs: 15_000, volume: 0.8 }],
+      jobs: [], history: [], redoStack: [],
+    };
+    // 先用 schema 验证 projectObj 是否合规
+    const { visualHyperProjectSchema } = await import("@visualhyper/core");
+    visualHyperProjectSchema.parse(projectObj);
+    await writeFile(path.join(projectDir, "visualhyper.project.json"), JSON.stringify(projectObj));
+    // 重新读取必须通过 schema（关键回归点：之前这里会因 audio 帧数超出 canvas 而抛 ZodError）
+    const loaded = (await new ArtifactStore(projectDir).load())!;
+    expect(loaded.artifact.editableLayers.length).toBeGreaterThan(0);
+    const canvasFrames = loaded.artifact.canvas?.durationFrames ?? 0;
+    loaded.artifact.editableLayers.forEach((layer) => {
+      expect(layer.startFrame + layer.durationFrames).toBeLessThanOrEqual(canvasFrames);
+    });
+    // canvas 应被撑大到能容纳最长的媒体（15s > 12s 默认），即 >= 450 帧
+    expect(canvasFrames).toBeGreaterThanOrEqual(450);
+  });
 });

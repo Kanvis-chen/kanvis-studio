@@ -161,9 +161,11 @@ export function prepareWorkflow(workflowId: string, values: WorkflowInputValues)
   }).then((result) => result.prompt);
 }
 
-export function startRender(quality: "draft" | "standard" | "high" = "standard"): Promise<Job> {
+export type ExportFormat = "mp4" | "webm" | "gif" | "prores";
+
+export function startRender(quality: "draft" | "standard" | "high" = "standard", format: ExportFormat = "mp4"): Promise<Job> {
   if (mcpSession) {
-    return callMcpTool("start_kanvis_render", { projectDir: mcpSession.projectDir, quality }).then((result) => {
+    return callMcpTool("start_kanvis_render", { projectDir: mcpSession.projectDir, quality, format }).then((result) => {
       const job = result.structuredContent?.job as Job | undefined;
       if (!job) throw new Error("Kanvis 没有返回渲染任务。");
       return job;
@@ -172,8 +174,17 @@ export function startRender(quality: "draft" | "standard" | "high" = "standard")
   return jsonRequest<{ job: Job }>("/api/render", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ quality }),
+    body: JSON.stringify({ quality, format }),
   }).then((result) => result.job);
+}
+
+export function uploadAsset(input: { file: File; kind: "image" | "video" | "audio" }): Promise<{ asset: { id: string; name: string; kind: string; relativePath: string; mimeType: string }; sizeBytes: number }> {
+  if (mcpSession) throw new Error("Codex 内嵌模式暂不支持素材上传，请在本地工作台上传。");
+  const url = `/api/assets/upload?name=${encodeURIComponent(input.file.name)}&kind=${encodeURIComponent(input.kind)}&mime=${encodeURIComponent(input.file.type || "application/octet-stream")}`;
+  return jsonRequest<{ asset: { id: string; name: string; kind: string; relativePath: string; mimeType: string }; sizeBytes: number }>(url, {
+    method: "POST",
+    body: input.file,
+  });
 }
 
 export function cancelRender(jobId: string): Promise<boolean> {

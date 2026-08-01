@@ -138,6 +138,37 @@ function applyOne(project: VisualHyperProject, operation: ProjectOperation, allo
       }
       return { type: "caption.split", captionId: caption.id, rightCaptionId: rightCaption.id, splitMs };
     }
+    case "caption.delete": {
+      const caption = findCaption(project, operation.captionId);
+      const captionIndex = project.captions.indexOf(caption);
+      const trackEntry = { ...caption };
+      project.captions.splice(captionIndex, 1);
+      for (const track of project.tracks.filter((item) => item.kind === "caption")) {
+        track.itemIds = track.itemIds.filter((id) => id !== caption.id);
+      }
+      // 逆操作：在原位置重新插入字幕并恢复 track 引用
+      return { type: "caption.restore", captionId: caption.id, caption: trackEntry, index: captionIndex };
+    }
+    case "caption.updateStyle": {
+      const caption = findCaption(project, operation.captionId);
+      const previous = caption.style ?? null;
+      caption.style = operation.style ?? undefined;
+      return { type: "caption.updateStyle", captionId: operation.captionId, style: previous };
+    }
+    case "caption.restore": {
+      // 逆操作专用：恢复被删除的字幕
+      if (project.captions.some((item) => item.id === operation.captionId)) {
+        throw new DomainError("CAPTION_ALREADY_EXISTS", `Caption already exists: ${operation.captionId}`);
+      }
+      const insertIndex = Math.min(Math.max(0, operation.index), project.captions.length);
+      project.captions.splice(insertIndex, 0, operation.caption);
+      for (const track of project.tracks.filter((item) => item.kind === "caption")) {
+        if (!track.itemIds.includes(operation.captionId)) {
+          track.itemIds.splice(insertIndex, 0, operation.captionId);
+        }
+      }
+      return { type: "caption.delete", captionId: operation.captionId };
+    }
     case "asset.replace": {
       const element = findElement(project, operation.elementId);
       if (element.type !== "image") throw new DomainError("NOT_MEDIA_ELEMENT", `${operation.elementId} is not an image element.`);
@@ -147,6 +178,28 @@ function applyOne(project: VisualHyperProject, operation: ProjectOperation, allo
       const previous = element.assetId;
       element.assetId = operation.assetId;
       return { type: "asset.replace", elementId: operation.elementId, assetId: previous };
+    }
+    case "audio.update": {
+      const audioItem = project.audio.find((item) => item.id === operation.audioId);
+      if (!audioItem) throw new DomainError("AUDIO_NOT_FOUND", `Audio item not found: ${operation.audioId}`);
+      const inverse: ProjectOperation = { type: "audio.update", audioId: operation.audioId };
+      if (operation.volume !== undefined) { inverse.volume = audioItem.volume; audioItem.volume = operation.volume; }
+      if (operation.fadeInMs !== undefined) {
+        const previous = audioItem.fadeInMs;
+        audioItem.fadeInMs = operation.fadeInMs;
+        if (previous !== undefined) inverse.fadeInMs = previous;
+      }
+      if (operation.fadeOutMs !== undefined) {
+        const previous = audioItem.fadeOutMs;
+        audioItem.fadeOutMs = operation.fadeOutMs;
+        if (previous !== undefined) inverse.fadeOutMs = previous;
+      }
+      if (operation.speed !== undefined) {
+        const previous = audioItem.speed;
+        audioItem.speed = operation.speed;
+        if (previous !== undefined) inverse.speed = previous;
+      }
+      return inverse;
     }
     case "project.setStatus": {
       if (!allowStatusRollback && !canTransitionProjectStatus(project.status, operation.status)) {

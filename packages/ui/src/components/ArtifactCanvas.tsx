@@ -5,6 +5,7 @@ import { Rnd } from "react-rnd";
 import type { Caption, EditableLayer, EditableLayerPatch, VisualArtifact } from "@visualhyper/core";
 
 import { hasTextDraftChanged, isTextEditCancelShortcut, isTextEditSaveShortcut } from "./text-editing";
+import { resolveTrackControls, useEditorStore } from "../store";
 
 export type LayerPreviewDraft = {
   sequence: number;
@@ -46,22 +47,74 @@ export function ArtifactCanvas({
   const previewRef = useRef<HTMLIFrameElement>(null);
   const previewAudioRef = useRef<HTMLVideoElement>(null);
   const previewAudioStarting = useRef(false);
+  // 预览缩放模式：'fit'=适配窗口，'actual'=100% 实际尺寸，或具体数值
+  const [scaleMode, setScaleMode] = useState<"fit" | "actual">("fit");
+  const [userScale, setUserScale] = useState(1);
   const [scale, setScale] = useState(1);
   const [muted, setMuted] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [previewAudioSrc, setPreviewAudioSrc] = useState("");
+  // Preview bridge 版本协商：0=未知，3=支持 transition/effects
+  // iframe 加载后通过 BRIDGE_READY/PONG 上报版本，UI 侧据此判断能力
+  const [bridgeVersion, setBridgeVersion] = useState(0);
   const canvas = artifact.canvas;
   const activeCaption = canvas ? activeCaptionAtFrame(captions, currentFrame, canvas.fps) : undefined;
   const previewOrigin = previewUrl ? new URL(previewUrl).origin : "*";
+  // 轨道控件状态（mute/hide/solo）：从全局 store 读取，影响预览显示与音频
+  const trackControls = useEditorStore((store) => store.trackControls);
+  // 若任一音频轨道被静音，预览音频也静音（粗粒度，单轨静音需要 preview iframe 支持）
+  const anyAudioMuted = artifact.editableLayers.some((layer) => layer.kind === "audio" && resolveTrackControls(layer.id, layer.kind, trackControls).muted);
 
+  // 滚轮缩放：Ctrl/Cmd + 滚轮 = 以鼠标位置为中心缩放
+  // 标记用户主动缩放，避免 ResizeObserver 在用户缩放后被 fit 计算覆盖
+  const userZoomed = useRef(false);
   useEffect(() => {
     const shell = shellRef.current;
     if (!shell || !canvas) return;
-    const update = () => setScale(Math.min(shell.clientWidth / canvas.width, Math.max(1, shell.clientHeight - 54) / canvas.height));
+    // fit 模式：按窗口比例自动缩放，去掉旧版 Math.max(1, ...) 下限避免竖屏视频溢出
+    // 但用户主动 Ctrl+滚轮缩放过的话，保留用户缩放值，不被 resize 覆盖
+    const update = () => {
+      if (scaleMode === "fit") {
+        const fitScale = Math.min(
+          (shell.clientWidth - 32) / canvas.width,
+          (shell.clientHeight - 54) / canvas.height,
+        );
+        const safeFit = fitScale > 0 ? fitScale : 0.1;
+        if (userZoomed.current) {
+          // 用户已主动缩放：保留 scale，不被 fit 计算覆盖
+          return;
+        }
+        setScale(safeFit);
+        setUserScale(safeFit);
+      } else {
+        // actual 模式：100% 实际尺寸，由用户通过拖拽平移查看
+        setScale(1);
+        setUserScale(1);
+      }
+    };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(shell);
     return () => observer.disconnect();
+  }, [canvas, scaleMode]);
+
+  const onWheelZoom = (event: WheelEvent) => {
+    if (!canvas || !shellRef.current) return;
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    const delta = event.deltaY > 0 ? 0.9 : 1.1;
+    setUserScale((prev) => {
+      const next = Math.max(0.1, Math.min(4, prev * delta));
+      setScale(next);
+      return next;
+    });
+    userZoomed.current = true;
+  };
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return;
+    shell.addEventListener("wheel", onWheelZoom, { passive: false });
+    return () => shell.removeEventListener("wheel", onWheelZoom);
   }, [canvas]);
 
   useEffect(() => {
@@ -79,23 +132,39 @@ export function ArtifactCanvas({
   }, [onPlayingChange, playing]);
   useEffect(() => {
     setPreviewAudioSrc("");
+    setBridgeVersion(0);
     if (!previewUrl) return;
     const receive = (event: MessageEvent) => {
       if (event.source !== previewRef.current?.contentWindow || event.origin !== previewOrigin) return;
-      const message = event.data as { type?: unknown; audioSrc?: unknown } | null;
-      if (message?.type !== "KANVIS_PREVIEW_MEDIA" || typeof message.audioSrc !== "string") return;
+      const message = event.data as { type?: unknown; audioSrc?: unknown; bridgeVersion?: unknown } | null;
+      if (!message) return;
+      // 版本协商：BRIDGE_READY（iframe 主动上报）和 PONG（响应 PING）
+      if ((message.type === "KANVIS_PREVIEW_BRIDGE_READY" || message.type === "KANVIS_PREVIEW_PONG") && typeof message.bridgeVersion === "number") {
+        setBridgeVersion(message.bridgeVersion);
+      }
+      if (message.type !== "KANVIS_PREVIEW_MEDIA" || typeof message.audioSrc !== "string") return;
       setAudioBlocked(false);
       setPreviewAudioSrc(resolvePreviewMediaUrl(previewUrl, message.audioSrc));
     };
     window.addEventListener("message", receive);
+    // 主动探测 bridge 版本（iframe 可能已加载，PING 触发 PONG 响应）
+    previewRef.current?.contentWindow?.postMessage({ type: "KANVIS_PREVIEW_PING" }, previewOrigin);
     previewRef.current?.contentWindow?.postMessage({ type: "KANVIS_PREVIEW_DISCOVER_MEDIA" }, previewOrigin);
     return () => window.removeEventListener("message", receive);
   }, [previewOrigin, previewUrl]);
+  // 版本协商结果：bridgeVersion < 3 时不支持转场/特效预览，输出开发警告
+  useEffect(() => {
+    if (bridgeVersion > 0 && bridgeVersion < 3) {
+      console.warn(`[Kanvis] Preview bridge v${bridgeVersion} 不支持转场/特效实时预览，请刷新预览或更新 HyperFrames 引擎。`);
+    }
+  }, [bridgeVersion]);
   useEffect(() => {
     const audio = previewAudioRef.current;
     if (!audio || !canvas) return;
     const time = currentFrame / canvas.fps;
-    audio.muted = muted;
+    // 任一音频轨道被静音时，预览整体静音（单轨静音需 preview iframe 支持）
+    const effectiveMuted = muted || anyAudioMuted;
+    audio.muted = effectiveMuted;
     if (Math.abs(audio.currentTime - time) > (playing ? .22 : .04)) audio.currentTime = time;
     if (!playing) { previewAudioStarting.current = false; audio.pause(); return; }
     if (audio.paused && !previewAudioStarting.current && !audioBlocked) {
@@ -106,7 +175,7 @@ export function ArtifactCanvas({
         setAudioBlocked(true);
       });
     }
-  }, [audioBlocked, canvas, currentFrame, muted, playing, previewAudioSrc]);
+  }, [anyAudioMuted, audioBlocked, canvas, currentFrame, muted, playing, previewAudioSrc]);
   useEffect(() => {
     if (!previewUrl || !canvas || !playing) return;
     const startedAt = performance.now();
@@ -125,12 +194,23 @@ export function ArtifactCanvas({
   }, [canvas, onPlayingChange, onTimeChange, playing, previewUrl]);
   useEffect(() => {
     if (!previewUrl || !canvas) return;
-    previewRef.current?.contentWindow?.postMessage({ type: "KANVIS_PREVIEW_SEEK", time: currentFrame / canvas.fps, playing, muted }, previewOrigin);
-  }, [canvas, currentFrame, muted, playing, previewOrigin, previewUrl]);
+    previewRef.current?.contentWindow?.postMessage({ type: "KANVIS_PREVIEW_SEEK", time: currentFrame / canvas.fps, playing, muted: muted || anyAudioMuted }, previewOrigin);
+  }, [anyAudioMuted, canvas, currentFrame, muted, playing, previewOrigin, previewUrl]);
   useEffect(() => {
     if (!previewUrl) return;
     previewRef.current?.contentWindow?.postMessage({ type: "KANVIS_PREVIEW_SYNC_LAYERS", layers: artifact.editableLayers }, previewOrigin);
   }, [artifact.editRevision, artifact.editableLayers, previewOrigin, previewUrl]);
+  // B3 修复:把 UI 层的 trackControls(hidden/muted)同步给 preview iframe，
+  // 不然小眼睛在 UI 上变了但 engine 里的元素不会消失
+  useEffect(() => {
+    if (!previewUrl) return;
+    const serialized: Record<string, { hidden: boolean; muted: boolean }> = {};
+    artifact.editableLayers.forEach((layer) => {
+      const resolved = resolveTrackControls(layer.id, layer.kind, trackControls);
+      if (resolved.hidden || resolved.muted) serialized[layer.id] = resolved;
+    });
+    previewRef.current?.contentWindow?.postMessage({ type: "KANVIS_PREVIEW_SYNC_TRACK_CONTROLS", trackControls: serialized }, previewOrigin);
+  }, [artifact.editableLayers, previewOrigin, previewUrl, trackControls]);
   useEffect(() => {
     if (!previewUrl || !previewDraft) return;
     previewRef.current?.contentWindow?.postMessage({
@@ -195,6 +275,7 @@ export function ArtifactCanvas({
         {previewAudioSrc ? <video aria-hidden="true" className="artifact-preview-audio-source" muted={muted} playsInline preload="auto" ref={previewAudioRef} src={previewAudioSrc} /> : null}
         <div className="artifact-canvas-dim" />
         {artifact.editableLayers.filter((layer) => !layer.deleted && layer.visible
+          && !resolveTrackControls(layer.id, layer.kind, trackControls).hidden
           && layer.allowedEdits.some((property) => ["x", "y", "width", "height", "rotation", "opacity", "visible", "locked", "text"].includes(property))
           && currentFrame >= layer.startFrame
           && currentFrame < layer.startFrame + layer.durationFrames).map((layer) => (
@@ -221,6 +302,8 @@ export function ArtifactCanvas({
         <input aria-label="预览进度" max={canvas.durationFrames - 1} min={0} onChange={(event) => { onPlayingChange(false); onTimeChange(Number(event.target.value)); }} type="range" value={currentFrame} />
         <button aria-label={audioBlocked && !muted ? "启用声音" : muted ? "打开声音" : "静音"} onClick={toggleAudio} type="button">{muted || audioBlocked ? <VolumeX size={14} /> : <Volume2 size={14} />}</button>
         <button aria-label="全屏预览" onClick={() => void shellRef.current?.requestFullscreen()} type="button"><Maximize2 size={14} /></button>
+        <span className="preview-zoom-divider" />
+        <button aria-label={scaleMode === "fit" ? "当前适配窗口，点击切换到实际尺寸" : "当前实际尺寸，点击切换到适配窗口"} className={`preview-zoom-toggle ${scaleMode === "fit" ? "active" : ""}`} onClick={() => { setScaleMode((m) => { const next = m === "fit" ? "actual" : "fit"; if (next === "fit") userZoomed.current = false; return next; }); }} title="切换适配/实际尺寸（Ctrl+滚轮缩放）" type="button">{Math.round(scale * 100)}%</button>
       </div>
       {previewUrl ? <div className="artifact-live-badge">实时特效编辑 · {audioBlocked && !muted ? "点击启用声音" : muted ? "已静音" : "原声开启"}</div> : null}
     </div>
