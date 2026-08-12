@@ -100,6 +100,14 @@ pnpm test        # run unit tests
 pnpm dev         # start dev server with HMR
 ```
 
+## Support the author and get Q&A
+
+If Kanvis Studio helps you, you can support its continued development. Paid support includes access to the Q&A community, where you can exchange ideas and receive answers from the author.
+
+Scan the QR code or open the [Q&A community guide](https://mp.weixin.qq.com/s/TmEo0UmFubuD-7Ugiwi82Q) for details.
+
+[![Paid Q&A community QR code](assets/paid-qa-community-qrcode.png)](https://mp.weixin.qq.com/s/TmEo0UmFubuD-7Ugiwi82Q)
+
 ## License
 
 MIT. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for dependency and reference notices.
