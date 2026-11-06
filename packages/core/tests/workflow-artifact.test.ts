@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildWorkflowPrompt,
+  addArtifactLayer,
   builtinWorkflowManifests,
   deleteArtifactLayer,
   shouldAcceptArtifact,
@@ -155,6 +156,27 @@ describe("Kanvis artifact contract", () => {
     const undone = undoArtifactEdit(updated);
     expect(undone.editableLayers[0]).toMatchObject({ x: 0, opacity: 1, locked: false });
     expect(redoArtifactEdit(undone).editableLayers[0]).toMatchObject({ x: 40, opacity: 0.75, locked: true });
+  });
+
+  it("adds a layer as a first-class reversible edit", () => {
+    const layered = visualArtifactSchema.parse({
+      ...artifact,
+      canvas: { width: 1080, height: 1920, fps: 30, durationFrames: 300 },
+      editableLayers: [],
+    });
+    const added = addArtifactLayer({
+      artifact: layered,
+      baseRevision: 0,
+      layer: {
+        id: "metric-card", name: "指标卡", kind: "motion-component", componentId: "MetricFocus",
+        motionProps: { title: "完成率", value: "87%" }, startFrame: 0, durationFrames: 90,
+        x: 100, y: 200, width: 880, height: 320, rotation: 0, opacity: 1, visible: true, locked: false,
+      },
+    });
+    expect(added.history.at(-1)?.kind).toBe("add-layer");
+    expect(added.editableLayers.at(-1)).toMatchObject({ id: "metric-card", componentId: "MetricFocus" });
+    expect(undoArtifactEdit(added).editableLayers).toHaveLength(0);
+    expect(redoArtifactEdit(undoArtifactEdit(added)).editableLayers.at(-1)?.id).toBe("metric-card");
   });
 
   it("edits declared layer text without allowing undeclared content edits", () => {

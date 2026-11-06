@@ -19,6 +19,57 @@ export type ResolvedArtifactClient = {
   engineHtmlPatched?: boolean;
 };
 export type PreviewSessionClient = { url: string; port: number; projectDir: string; startedAt: string };
+export type RemotionInspectionClient = {
+  sourceName: string;
+  sourceHash: string;
+  packageVersion?: string;
+  components: Array<{ id: string; durationInFrames?: number; fps?: number; width?: number; height?: number }>;
+  entryPoints: string[];
+  level: "native" | "hosted" | "media";
+  blockers: string[];
+  warnings: string[];
+  canRegister: boolean;
+  nextStep: string;
+  protocolComponents: Array<{ id: string; name: string; description?: string; category?: string; durationInFrames?: number; sourceFile?: string; componentName?: string; bounds?: { x: number; y: number; width: number; height: number }; defaultPosition?: { x: number; y: number; scale: number }; defaultProps: Record<string, unknown>; propsSchema: Record<string, Record<string, unknown>> }>;
+  protocolTimeline: Array<{ componentId: string; startFrame: number; durationInFrames: number; position?: { x: number; y: number; scale: number }; backgroundOpacity?: number; props?: Record<string, unknown> }>;
+};
+
+export function importRemotionAsMedia(sourceDir: string, entryPoint: string, compositionId: string): Promise<{ artifact: ResolvedArtifactClient; assetId: string; level: "media"; editable: string[] }> {
+  if (mcpSession) throw new Error("请在 Kanvis 网页工作台中执行 Remotion 媒体导入。");
+  return jsonRequest("/api/remotion/import-media", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sourceDir, entryPoint, compositionId, confirmedExecute: true }) });
+}
+
+export function importRemotionNative(sourceDir: string): Promise<{ artifact: ResolvedArtifactClient; level: "native" | "hosted" | "media"; sourceHash: string; componentCount: number; instanceCount: number; alreadyImportedCount: number; skippedOutOfRangeCount: number; editable: string[] }> {
+  if (mcpSession) throw new Error("请在 Kanvis 网页工作台中导入原生 TSX。");
+  return jsonRequest("/api/remotion/import-native", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sourceDir }) });
+}
+
+export function exportRemotionRoundtrip(): Promise<{ exportDir: string; sourceCount: number; instanceCount: number }> {
+  if (mcpSession) throw new Error("请在 Kanvis 网页工作台中导出 TSX 工程。");
+  return jsonRequest("/api/remotion/export-roundtrip", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+}
+
+export function renderRemotionNativePreview(sourceDir: string, componentId: string): Promise<{ assetId: string; outputFile: string; componentId: string; runtime: "remotion-tsx"; rendered: true }> {
+  return jsonRequest("/api/remotion/render-native-preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sourceDir, componentId, confirmedExecute: true }) });
+}
+
+export type AduProbeClient = { available: boolean; skillDir?: string; version?: string; doctor?: string; portraitGroups?: number; landscapeGroups?: number; error?: string };
+
+export function probeAduSkill(): Promise<AduProbeClient> {
+  return jsonRequest("/api/adu/probe");
+}
+
+export function importAduProject(sourceDir: string): Promise<{ artifact: ResolvedArtifactClient; sourceHash: string; packageDir: string; alreadyImported: boolean; editable: string[] }> {
+  return jsonRequest("/api/adu/import-project", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sourceDir }) });
+}
+
+export function generateAduProject(input: { brief: string; talkPath: string; layout: "portrait" | "landscape" }): Promise<{ artifact: ResolvedArtifactClient; sourceHash: string; packageDir: string; outputFile: string; assetId: string; jobDir: string }> {
+  return jsonRequest("/api/adu/generate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
+}
+
+export function planSemanticCaptions(captions: Array<{ id: string; text: string; startMs: number; endMs: number }>, fps: number): Promise<{ provider: "model" | "rules"; model?: string; warning?: string; suggestions: Array<{ captionId: string; componentId: string; confidence: number; reason: string; startFrame: number; durationFrames: number; props: Record<string, unknown>; alternatives: string[] }> }> {
+  return jsonRequest("/api/ai/semantic-captions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ captions, fps, density: .65 }) });
+}
 
 type VisualHyperToolResult = {
   isError?: boolean;
@@ -117,6 +168,16 @@ export function importStyleSkill(skillDir: string, mode: CreationMode): Promise<
   }).then((result) => result.styleSkill);
 }
 
+/** Static, read-only Remotion source inspection. The browser never executes imported TSX. */
+export function inspectRemotionProject(sourceDir: string): Promise<RemotionInspectionClient> {
+  if (mcpSession) throw new Error("Codex 内嵌模式请在本地网页工作台中检查 Remotion 工程。");
+  return jsonRequest<{ inspection: RemotionInspectionClient }>("/api/remotion/inspect", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ sourceDir }),
+  }).then((result) => result.inspection);
+}
+
 export async function openExistingProject(projectDir: string): Promise<{ delegated: boolean; url?: string }> {
   if (mcpSession) {
     await sendMessageToCodex(`请使用 open_visualhyper_web_panel 打开已有 Kanvis 工程：${projectDir}\n将返回的本地 URL 显示在 Codex 内置 Browser，并确保进入“视频工作台”视图。不要调用 open_visualhyper_panel，不要覆盖或创建占位工程。`);
@@ -161,7 +222,7 @@ export function prepareWorkflow(workflowId: string, values: WorkflowInputValues)
   }).then((result) => result.prompt);
 }
 
-export type ExportFormat = "mp4" | "webm" | "gif" | "prores";
+export type ExportFormat = "mp4" | "webm" | "gif" | "prores" | "webm-alpha" | "prores-alpha";
 
 export function startRender(quality: "draft" | "standard" | "high" = "standard", format: ExportFormat = "mp4"): Promise<Job> {
   if (mcpSession) {
@@ -209,6 +270,22 @@ export function updateArtifactParameter(baseRevision: number, parameterId: strin
   }).then((result) => result.artifact);
 }
 
+export function setArtifactQualityIssueIgnored(baseRevision: number, issueKey: string, ignored: boolean): Promise<ResolvedArtifactClient> {
+  if (mcpSession) throw new Error("原生 MCP 视图暂不支持体检忽略写入。");
+  return jsonRequest<{ artifact: ResolvedArtifactClient }>("/api/artifact/quality-ignore", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ baseRevision, issueKey, ignored }),
+  }).then((result) => result.artifact);
+}
+
+export function registerMotionPackageVersion(baseRevision: number, name: string, payload: string): Promise<{ artifact: ResolvedArtifactClient; versionId: string }> {
+  if (mcpSession) throw new Error("原生 MCP 视图暂不支持动效包版本入库。");
+  return jsonRequest<{ artifact: ResolvedArtifactClient; versionId: string }>("/api/motion-packages/versions", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ baseRevision, name, payload }),
+  });
+}
+
 export function updateArtifactLayer(baseRevision: number, layerId: string, patch: EditableLayerPatch): Promise<ResolvedArtifactClient> {
   if (mcpSession) {
     return callMcpTool("update_kanvis_layer", { projectDir: mcpSession.projectDir, baseRevision, layerId, patch })
@@ -242,6 +319,18 @@ export function deleteArtifactLayer(baseRevision: number, layerId: string): Prom
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ baseRevision, layerId }),
+  }).then((result) => result.artifact);
+}
+
+export function addArtifactLayer(baseRevision: number, layer: Record<string, unknown>): Promise<ResolvedArtifactClient> {
+  if (mcpSession) {
+    return callMcpTool("add_kanvis_layer", { projectDir: mcpSession.projectDir, baseRevision, layer })
+      .then((result) => result.structuredContent?.artifact as ResolvedArtifactClient);
+  }
+  return jsonRequest<{ artifact: ResolvedArtifactClient }>("/api/artifact/layers", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ baseRevision, layer }),
   }).then((result) => result.artifact);
 }
 

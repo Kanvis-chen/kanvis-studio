@@ -1,5 +1,14 @@
 # Third-party notices
 
+## External motion-scene pack
+
+Kanvis Studio can integrate the MIT-licensed `adunext/adu-motion-video` project through a replaceable catalog and CLI adapter. Creator-facing UI uses neutral motion-scene names; this notice preserves the upstream attribution. Kanvis does not redistribute the upstream renderer source in its own package.
+
+- Source: https://github.com/adunext/adu-motion-video
+- License: MIT
+- Integrated catalog version: 3.14.1-rc.1
+- Copyright: upstream contributors
+
 ## OpenCut Classic
 
 Kanvis uses OpenCut Classic as an architectural and interaction reference for its timeline editor. Future source files that are copied or substantially derived from OpenCut Classic will retain file-level attribution.

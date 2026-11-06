@@ -4,10 +4,11 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 
-import { buildWorkflowPrompt, editableLayerPatchSchema, projectOperationSchema } from "@visualhyper/core";
+import { buildWorkflowPrompt, editableLayerPatchSchema, editableLayerSchema, projectOperationSchema } from "@visualhyper/core";
 import { ArtifactStore, openPanelForProject, ProjectStore, RenderJobManager, WorkflowRegistry } from "@visualhyper/server";
 
 const projectArgs = { projectDir: z.string().min(1).describe("Absolute path to the user's active project directory.") };
+const addableLayerSchema = editableLayerSchema.omit({ allowedEdits: true, deleted: true });
 
 function toolResult(message: string, structuredContent: Record<string, unknown>, meta?: Record<string, unknown>) {
   return {
@@ -249,6 +250,25 @@ export function createVisualHyperMcpServer(options: VisualHyperMcpServerOptions 
       const store = await openStore(projectDir);
       const artifact = await new ArtifactStore(store.projectDir).updateParameter({ baseRevision, parameterId, value });
       return toolResult(`Updated Kanvis parameter ${parameterId} at edit revision ${artifact.artifact.editRevision}.`, { artifact });
+    },
+  );
+
+  server.registerTool(
+    "add_kanvis_layer",
+    {
+      title: "Add Kanvis Video Layer",
+      description: "Add one validated project-local layer, including a neutral motion-scene composite, as an undoable artifact revision.",
+      inputSchema: {
+        ...projectArgs,
+        baseRevision: z.number().int().nonnegative(),
+        layer: addableLayerSchema,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async ({ projectDir, baseRevision, layer }) => {
+      const store = await openStore(projectDir);
+      const artifact = await new ArtifactStore(store.projectDir).addLayer({ baseRevision, layer });
+      return toolResult(`Added Kanvis layer ${layer.id} at edit revision ${artifact.artifact.editRevision}.`, { artifact });
     },
   );
 

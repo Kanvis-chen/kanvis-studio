@@ -290,7 +290,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   toggleRightPanel: () => set((state) => ({ rightPanelVisible: !state.rightPanelVisible })),
   toggleAIPanel: () => set((state) => ({ aiPanelOpen: !state.aiPanelOpen })),
   addAIMessage: (role, text, status) => set((state) => ({
-    aiMessages: [...state.aiMessages, { id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, role, text, timestamp: Date.now(), status }],
+    aiMessages: [...state.aiMessages, { id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, role, text, timestamp: Date.now(), ...(status ? { status } : {}) }],
   })),
   clearAIMessages: () => set({ aiMessages: [] }),
   pushToast: (text, status = "info") => {

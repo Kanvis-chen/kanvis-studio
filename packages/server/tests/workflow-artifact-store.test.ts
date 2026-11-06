@@ -359,4 +359,36 @@ describe("ArtifactStore", () => {
     // canvas 应被撑大到能容纳最长的媒体（15s > 12s 默认），即 >= 450 帧
     expect(canvasFrames).toBeGreaterThanOrEqual(450);
   });
+
+  it("projects imported media and motion components into the renderable engine HTML", async () => {
+    const projectDir = await tempProject();
+    const engineDir = path.join(projectDir, "engine");
+    await mkdir(path.join(projectDir, "assets"), { recursive: true });
+    await mkdir(engineDir);
+    await writeFile(path.join(engineDir, "index.html"), "<html><body><main id=\"root\"></main></body></html>");
+    await writeFile(path.join(projectDir, "assets", "card.png"), "fixture");
+    const store = new ArtifactStore(projectDir);
+    await store.write({
+      schemaVersion: "1", artifactId: "artifact-generated", workflowId: "kanvis-motion-explainer", mode: "animation", engine: "hyperframes",
+      projectDir: "engine", compositionId: "main", sourceRevision: 1, editRevision: 0, status: "preview-ready",
+      capabilities: { preview: true, render: true, editableParameters: [] },
+      canvas: { width: 1080, height: 1920, fps: 30, durationFrames: 300 },
+      editableLayers: [
+        { id: "image-imported", name: "Imported image", kind: "image", assetId: "asset-image", startFrame: 0, durationFrames: 150, x: 10, y: 20, width: 400, height: 300, rotation: 0, opacity: 1, visible: true, deleted: false, locked: false, allowedEdits: [] },
+        { id: "motion-imported", name: "AI effect", kind: "motion-component", startFrame: 30, durationFrames: 120, x: 50, y: 60, width: 500, height: 360, rotation: 0, opacity: 1, visible: true, deleted: false, locked: false, componentId: "progress-card", motionProps: { title: "Progress", subtitle: "42%" }, allowedEdits: [] },
+      ],
+      outputs: [], history: [], redoStack: [], updatedAt: "2026-11-04T00:00:00.000Z",
+    });
+    const project = {
+      assets: [{ id: "asset-image", kind: "image", name: "card.png", relativePath: "assets/card.png", mimeType: "image/png" }],
+    } as Parameters<ArtifactStore["synchronizeGeneratedOverlay"]>[0];
+    expect(await store.synchronizeGeneratedOverlay(project)).toBe(true);
+    const html = await readFile(path.join(engineDir, "index.html"), "utf8");
+    expect(html).toContain("KANVIS_GENERATED_OVERLAY_START");
+    expect(html).toContain('data-kanvis-generated-layer="image-imported"');
+    expect(html).toContain('../assets/card.png');
+    expect(html).toContain('data-kanvis-generated-layer="motion-imported"');
+    expect(html).toContain("Progress");
+    expect(html).toContain("hf-seek");
+  });
 });

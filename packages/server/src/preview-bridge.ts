@@ -4,7 +4,9 @@ export const PREVIEW_BRIDGE_PATH = "/.kanvis/preview-bridge.js";
 // Preview bridge 协议版本号：UI 侧与 iframe 侧通过此版本号协商能力。
 // v2: 基础 layer 同步、seek、caption draft
 // v3: 新增 transition/effects 支持（CSS filter + transition/animation）
-export const PREVIEW_BRIDGE_VERSION = 3 as const;
+// v4: 新增轨道显隐和静音状态同步
+// v5: 新增基础画面/音频状态同步
+export const PREVIEW_BRIDGE_VERSION = 5 as const;
 
 export const PREVIEW_BRIDGE_SOURCE = String.raw`(function(){
   "use strict";
@@ -54,6 +56,26 @@ export const PREVIEW_BRIDGE_SOURCE = String.raw`(function(){
       delete target.dataset.kanvisTransitionOutDuration;
     }
   }
+  function kanvisApplyTrackControls(controls){
+    if(!controls||typeof controls!=="object")return;
+    document.querySelectorAll("[data-kanvis-layer-id],[data-layer-id],.clip").forEach(function(target){
+      var layerId=target.getAttribute("data-kanvis-layer-id")||target.getAttribute("data-layer-id")||target.id;
+      var state=layerId&&controls[layerId];
+      if(!state)return;
+      target.style.display=state.hidden?"none":"";
+      target.querySelectorAll("video,audio").forEach(function(media){media.muted=state.muted===true;});
+    });
+  }
+  function kanvisApplyFoundationState(state){
+    if(!state||typeof state!=="object")return;
+    document.querySelectorAll("#source-video,video[data-kanvis-foundation='video']").forEach(function(media){
+      media.style.display=state.videoHidden?"none":"";
+      if(typeof state.videoMuted==="boolean")media.muted=state.videoMuted;
+    });
+    document.querySelectorAll("#source-audio,audio[data-kanvis-foundation='audio']").forEach(function(media){
+      if(typeof state.audioMuted==="boolean")media.muted=state.audioMuted;
+    });
+  }
   // 主动向 parent 上报 bridge 版本（iframe 加载完成后）
   if(window.parent!==window){window.parent.postMessage({type:"KANVIS_PREVIEW_BRIDGE_READY",bridgeVersion:${PREVIEW_BRIDGE_VERSION}},"*");}
   window.addEventListener("message",function(event){
@@ -63,6 +85,16 @@ export const PREVIEW_BRIDGE_SOURCE = String.raw`(function(){
     // 版本探测：parent 询问 bridge 版本时回复
     if(message.type==="KANVIS_PREVIEW_PING"){window.parent.postMessage({type:"KANVIS_PREVIEW_PONG",bridgeVersion:${PREVIEW_BRIDGE_VERSION}},event.origin);return;}
     if(message.type==="KANVIS_PREVIEW_DISCOVER_MEDIA"){announcePreviewMedia(event.origin);return;}
+    if(message.type==="KANVIS_PREVIEW_SYNC_TRACK_CONTROLS"&&message.trackControls&&typeof message.trackControls==="object"){
+      window.__KANVIS_PREVIEW_TRACK_CONTROLS__=message.trackControls;
+      kanvisApplyTrackControls(message.trackControls);
+      return;
+    }
+    if(message.type==="KANVIS_PREVIEW_SYNC_FOUNDATION"&&message.foundation&&typeof message.foundation==="object"){
+      window.__KANVIS_PREVIEW_FOUNDATION_STATE__=message.foundation;
+      kanvisApplyFoundationState(message.foundation);
+      return;
+    }
     if(message.type==="KANVIS_PREVIEW_SYNC_LAYERS"&&Array.isArray(message.layers)){
       kanvisApplyLayoutOverrides({layers:message.layers});
       // 同步转场和特效（v3）
@@ -70,6 +102,8 @@ export const PREVIEW_BRIDGE_SOURCE = String.raw`(function(){
         var target=kanvisResolveLayerTarget(layer);
         if(target)kanvisApplyTransitionAndEffects(target,layer);
       });
+      kanvisApplyTrackControls(window.__KANVIS_PREVIEW_TRACK_CONTROLS__);
+      kanvisApplyFoundationState(window.__KANVIS_PREVIEW_FOUNDATION_STATE__);
       return;
     }
     if(message.type==="KANVIS_PREVIEW_SEEK"&&Number.isFinite(message.time)){
@@ -138,6 +172,8 @@ export const PREVIEW_BRIDGE_SOURCE = String.raw`(function(){
         media.muted=true;
         if(playing&&active){void media.play().catch(function(){})}else media.pause();
       });
+      kanvisApplyTrackControls(window.__KANVIS_PREVIEW_TRACK_CONTROLS__);
+      kanvisApplyFoundationState(window.__KANVIS_PREVIEW_FOUNDATION_STATE__);
       return;
     }
     if(message.type==="KANVIS_PREVIEW_CAPTION_DRAFT"&&message.caption&&typeof message.caption.text==="string"){

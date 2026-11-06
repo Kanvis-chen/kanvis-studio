@@ -18,11 +18,36 @@ import {
   clipPreviewFrame,
   collectSnapPoints,
   findNearestSnap,
+  packTimelineLanes,
   parseTimecodeInput,
   timelineSeekFrame,
 } from "./ArtifactTimeline";
 
 const fps = 30;
+
+describe("packTimelineLanes", () => {
+  it("将不重叠片段收进同一车道，重叠片段另开车道", () => {
+    const lanes = packTimelineLanes([
+      { id: "late", startFrame: 40, durationFrames: 10 },
+      { id: "base", startFrame: 0, durationFrames: 30 },
+      { id: "overlap", startFrame: 20, durationFrames: 30 },
+      { id: "after", startFrame: 55, durationFrames: 10 },
+    ]);
+
+    expect(lanes.map((lane) => lane.map((item) => item.id))).toEqual([
+      ["base", "late", "after"],
+      ["overlap"],
+    ]);
+  });
+
+  it("首尾相接不视为重叠", () => {
+    const lanes = packTimelineLanes([
+      { id: "a", startFrame: 0, durationFrames: 30 },
+      { id: "b", startFrame: 30, durationFrames: 20 },
+    ]);
+    expect(lanes).toHaveLength(1);
+  });
+});
 
 describe("parseTimecodeInput", () => {
   it("纯秒数：30 → 30s → 900 帧", () => {

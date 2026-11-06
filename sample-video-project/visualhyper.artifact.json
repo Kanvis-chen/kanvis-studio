@@ -5,6 +5,7 @@
   "mode": "footage",
   "engine": "hyperframes",
   "projectDir": ".",
+  "compositionId": "main",
   "sourceRevision": 1,
   "editRevision": 0,
   "status": "preview-ready",
@@ -122,7 +123,8 @@
         "height",
         "opacity",
         "visible",
-        "locked"
+        "locked",
+        "rotation"
       ]
     },
     {
@@ -151,7 +153,8 @@
         "height",
         "opacity",
         "visible",
-        "locked"
+        "locked",
+        "rotation"
       ]
     },
     {
@@ -180,7 +183,8 @@
         "height",
         "opacity",
         "visible",
-        "locked"
+        "locked",
+        "rotation"
       ]
     }
   ],
@@ -193,5 +197,5 @@
   ],
   "history": [],
   "redoStack": [],
-  "updatedAt": "2026-08-01T08:45:44.326Z"
+  "updatedAt": "2026-11-05T00:18:54.649Z"
 }

@@ -8,7 +8,7 @@
  */
 import type { Caption, EditableLayer, EditableLayerPatch, VisualArtifact } from "@visualhyper/core";
 import { Eye, EyeOff, Lock, LockOpen, Minus, Plus, Scissors, Trash2, Volume2, VolumeX, ZoomIn } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 
 import { resolveTrackControls, useEditorStore } from "../store";
 
@@ -25,6 +25,27 @@ type Interaction =
   | { kind: "layer"; mode: DragMode; layer: EditableLayer; originX: number; moved: boolean; pointerId: number; target: Element }
   | { kind: "caption"; mode: "trim-start" | "trim-end"; caption: Caption; originX: number; moved: boolean; pointerId: number; target: Element }
   | null;
+
+/**
+ * Assign clips to the earliest lane which is free at their start frame.
+ *
+ * This is deliberately a small, deterministic interval-partitioning routine:
+ * one visual row is no longer a pile of overlapping cards.  It implements the
+ * same editor interaction principle as Overlay Studio without borrowing its
+ * source or its presentation code.
+ */
+export function packTimelineLanes<T extends { startFrame: number; durationFrames: number }>(items: T[]): T[][] {
+  const lanes: T[][] = [];
+  for (const item of [...items].sort((a, b) => a.startFrame - b.startFrame || a.durationFrames - b.durationFrames)) {
+    const lane = lanes.find((candidate) => {
+      const last = candidate[candidate.length - 1];
+      return !last || last.startFrame + last.durationFrames <= item.startFrame;
+    });
+    if (lane) lane.push(item);
+    else lanes.push([item]);
+  }
+  return lanes;
+}
 
 function formatTime(seconds: number, showFrames = false, fps = 30) {
   const minutes = Math.floor(seconds / 60);
@@ -258,6 +279,7 @@ export function ArtifactTimeline({ artifact, selectedLayerIds, currentFrame, onS
   // 框选（marquee）状态：拖拽中的矩形（client 坐标）。用 marqueeing 布尔 + marqueeRef
   // 让 window 监听只在开始/结束时挂载一次，而不是每次 move 重建。
   const contentRef = useRef<HTMLDivElement>(null);
+  const labelsRef = useRef<HTMLDivElement>(null);
   const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const [marqueeing, setMarqueeing] = useState(false);
   const marqueeRef = useRef<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
@@ -398,80 +420,54 @@ export function ArtifactTimeline({ artifact, selectedLayerIds, currentFrame, onS
   // 折叠模式引用：画面组所有图层（用于堆叠徽章总数 / 未来可能的组信息聚合）
   const visualLayerCount = visibleLayers.filter((layer) => layer.kind !== "audio").length;
 
-  // 选中时轨道头高亮：判断当前选中的片段属于哪个bucket
-  const selectedBucketId = useMemo(() => {
-    if (selectedCaptionId) return "caption";
-    if (selectedLayerIds.length === 0) return null;
-    const primaryLayerId = selectedLayerIds[selectedLayerIds.length - 1];
-    const layer = visibleLayers.find((l) => l.id === primaryLayerId);
-    if (!layer) return null;
-    if (layer.kind === "audio") return "audio";
-    if (layer.kind === "video" || layer.kind === "image") return "media";
-    return "effect";
-  }, [selectedLayerIds, selectedCaptionId, visibleLayers]);
-
-  // ── 折叠模式大轨道头组级控制（剪映语义） ──────────────────────────
-  // 1) 组级「隐藏/显示」：遍历该 bucket 所有 layer + 字幕 走 setTrackControl hidden
-  // 2) 组级「锁定」：遍历该 bucket 所有 layer（字幕无 lock 语义）走 onCommit({locked})
-  // 3) 判定组当前状态：只要有 1 个 hidden 就显示为 active（半隐藏态由 CSS 渐变表达，剪映也是这样）
-  function isBucketHidden(bucket: typeof laneBuckets[number]): boolean {
-    if (bucket.id === "caption") return false; // 字幕隐藏功能在逐句控件里，不在大轨道头
-    return bucket.layers.some((layer) => {
+  // ── 轨道头组级控制 ───────────────────────────────────────
+  // 片段由可编辑时间线自动分配到不重叠的车道；组级控件作用于当前车道。
+  // 1) 组级「隐藏/显示」：遍历该轨道所有 layer 走 setTrackControl hidden
+  // 2) 组级「锁定」：遍历该轨道所有 layer 走 onCommit({locked})
+  // 3) 判定轨道当前状态：只要有 1 个 hidden 就显示为 active
+  type TrackRow = { id: string; category: "effect" | "caption" | "media" | "audio"; label: string; layers: EditableLayer[]; count: number; kindHint: "visual" | "audio"; accent: string };
+  function isTrackHidden(track: TrackRow): boolean {
+    if (track.category === "caption") return false; // 字幕隐藏功能在逐句控件里
+    return track.layers.some((layer) => {
       const state = trackControls[layer.id];
       return state?.hidden ?? false;
     });
   }
-  function isBucketLocked(bucket: typeof laneBuckets[number]): boolean {
-    if (bucket.id === "caption" || bucket.id === "audio") return false; // 字幕/音频大轨道无 lock 组控
-    return bucket.layers.some((layer) => layer.locked);
+  function isTrackLocked(track: TrackRow): boolean {
+    if (track.category === "caption" || track.category === "audio") return false;
+    return track.layers.some((layer) => layer.locked);
   }
-  function isBucketMuted(bucket: typeof laneBuckets[number]): boolean {
-    if (bucket.id !== "audio") return false;
-    return bucket.layers.some((layer) => {
+  function isTrackMuted(track: TrackRow): boolean {
+    if (track.category !== "audio") return false;
+    return track.layers.some((layer) => {
       const state = trackControls[layer.id];
       return state?.muted ?? false;
     });
   }
-  function toggleBucketHidden(bucket: typeof laneBuckets[number], event: ReactMouseEvent) {
+  function toggleTrackHidden(track: TrackRow, event: ReactMouseEvent) {
     event.stopPropagation();
     event.preventDefault();
-    const anyHidden = isBucketHidden(bucket);
-    // 剪映行为：有 1 个 hidden → 点「显示」把整个组全部 show；全 show → 点「隐藏」整组 hide
-    bucket.layers.forEach((layer) => {
+    const anyHidden = isTrackHidden(track);
+    track.layers.forEach((layer) => {
       setTrackControl(layer.id, "hidden", !anyHidden, layer.kind);
     });
   }
-  function toggleBucketLocked(bucket: typeof laneBuckets[number], event: ReactMouseEvent) {
+  function toggleTrackLocked(track: TrackRow, event: ReactMouseEvent) {
     event.stopPropagation();
     event.preventDefault();
-    const anyLocked = isBucketLocked(bucket);
-    // 剪映语义：有 1 个 locked → 点「解锁」把整组 unlock；全 unlocked → 点「锁定」整组 lock
-    bucket.layers.forEach((layer) => {
+    const anyLocked = isTrackLocked(track);
+    track.layers.forEach((layer) => {
       void onCommit(layer.id, { locked: !anyLocked });
     });
   }
-  function toggleBucketMute(bucket: typeof laneBuckets[number], event: ReactMouseEvent) {
+  function toggleTrackMute(track: TrackRow, event: ReactMouseEvent) {
     event.stopPropagation();
     event.preventDefault();
-    const anyMuted = isBucketMuted(bucket);
-    bucket.layers.forEach((layer) => {
+    const anyMuted = isTrackMuted(track);
+    track.layers.forEach((layer) => {
       setTrackControl(layer.id, "muted", !anyMuted, "audio");
     });
   }
-  // 折叠模式堆叠视觉：同 lane 多层片段按在 visibleLayers 的数组下标（渲染层级 = 数组后=在上）
-  // 给出 z-index 梯度 + 右下 (idx * 1px, idx * 1px) 偏移；最高层额外显示 "层级 N" 小徽章
-  function stackingStyleForLayer(layer: EditableLayer, bucketLayers: EditableLayer[]): React.CSSProperties {
-    const idx = bucketLayers.findIndex((l) => l.id === layer.id);
-    const total = bucketLayers.length;
-    if (total <= 1 || idx < 0) return {};
-    const offset = Math.min(total, idx) * 1.5;
-    return {
-      transform: `translate(${offset}px, ${offset}px)`,
-      zIndex: idx + 1,
-      boxShadow: idx === total - 1 ? "0 2px 4px rgba(0,0,0,.35)" : undefined,
-    };
-  }
-
   const project = useEditorStore((store) => store.project);
   const commitProject = useEditorStore((store) => store.commit);
   const setPlayheadMs = useEditorStore((store) => store.setPlayhead);
@@ -481,14 +477,44 @@ export function ArtifactTimeline({ artifact, selectedLayerIds, currentFrame, onS
   const pushToast = useEditorStore((store) => store.pushToast);
   const captions = project?.captions ?? [];
   const projectDurationMs = project?.settings.durationMs ?? Math.round((canvas?.durationFrames ?? 1) / fps * 1_000);
-  // 画面轨道对齐剪映：按 kind 分 4 个 lane bucket（captions 已可用，放在此处避免 TDZ）
-  // 顺序与剪映一致：特效 → 字幕 → 画面（媒体+视频+图片） → 音频
-  const laneBuckets: Array<{ id: "effect" | "caption" | "media" | "audio"; label: string; layers: EditableLayer[]; count: number; kindHint: "visual" | "audio"; accent: string }> = [
-    { id: "effect", label: "特效", layers: effectLayers, count: effectLayers.length, kindHint: "visual", accent: "#8b5cf6" },
-    { id: "caption", label: "字幕", layers: [], count: captions.length, kindHint: "visual", accent: "#f59e0b" },
-    { id: "media", label: "画面", layers: mediaLayers, count: mediaLayers.length, kindHint: "visual", accent: "#06b6d4" },
-    { id: "audio", label: "音频", layers: audioLayers, count: audioLayers.length, kindHint: "audio", accent: "#10b981" },
+  // Overlay 式车道：把彼此不相交的片段放入同一行，重叠时才创建下一行。
+  // 这让长项目保持紧凑，也让每张卡的相对时间关系一眼可见。
+  const visualLanes = packTimelineLanes([...effectLayers, ...mediaLayers]);
+  const audioLanes = packTimelineLanes(audioLayers);
+  const trackRows: TrackRow[] = [
+    ...visualLanes.map((layers, idx) => ({
+      id: `visual-${idx + 1}`,
+      category: "effect" as const,
+      label: `视觉轨道 ${idx + 1}`,
+      layers,
+      count: layers.length,
+      kindHint: "visual" as const,
+      accent: "#8b5cf6",
+    })),
+    { id: "caption", category: "caption" as const, label: "字幕", layers: [], count: captions.length, kindHint: "visual" as const, accent: "#f59e0b" },
+    ...audioLanes.map((layers, idx) => ({
+      id: `audio-${idx + 1}`,
+      category: "audio" as const,
+      label: `音频轨道 ${idx + 1}`,
+      layers,
+      count: layers.length,
+      kindHint: "audio" as const,
+      accent: "#10b981",
+    })),
   ];
+  // 头部统计用的分类汇总（不随特效拆分为多行）
+  const categoryStats = [
+    { id: "effect", label: "特效", count: effectLayers.length, accent: "#8b5cf6" },
+    { id: "caption", label: "字幕", count: captions.length, accent: "#f59e0b" },
+    { id: "media", label: "画面", count: mediaLayers.length, accent: "#06b6d4" },
+    { id: "audio", label: "音频", count: audioLayers.length, accent: "#10b981" },
+  ];
+
+  const selectedTrackId = useMemo(() => {
+    if (selectedCaptionId) return "caption";
+    const primaryLayerId = selectedLayerIds[selectedLayerIds.length - 1];
+    return primaryLayerId ? trackRows.find((track) => track.layers.some((layer) => layer.id === primaryLayerId))?.id ?? null : null;
+  }, [selectedCaptionId, selectedLayerIds, trackRows]);
 
   useEffect(() => {
     if (selectedCaptionId && !captions.some((caption) => caption.id === selectedCaptionId)) setSelectedCaptionId(null);
@@ -932,7 +958,12 @@ export function ArtifactTimeline({ artifact, selectedLayerIds, currentFrame, onS
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
+    const scroller = el;
     function onScroll() {
+      // 垂直滚动同步：轨道头跟随内容区滚动
+      if (labelsRef.current && labelsRef.current.scrollTop !== scroller.scrollTop) {
+        labelsRef.current.scrollTop = scroller.scrollTop;
+      }
       if (programmaticScrollRef.current) {
         programmaticScrollRef.current = false;
         return;
@@ -1202,7 +1233,16 @@ export function ArtifactTimeline({ artifact, selectedLayerIds, currentFrame, onS
     const isMuted = resolved.muted;
     // M2 任务 2：音频片段用确定性波形背景（零节点）；视频/图像用 CSS 渐变（media-lane / kind-image 规则）
     const clipStyle: React.CSSProperties = { left, width: clipWidth, touchAction: "none", userSelect: "none" };
-    if (layer.kind === "audio") clipStyle.backgroundImage = audioWaveformBg(layer.id);
+    if (layer.kind === "audio") {
+      clipStyle.backgroundImage = audioWaveformBg(layer.id);
+    } else if (layer.kind === "video" || layer.kind === "image") {
+      // 内联背景确保视频条可见（CSS media-lane 规则在堆叠 wrapper 内可能不生效）
+      clipStyle.backgroundColor = "rgba(45,91,180,.72)";
+      clipStyle.backgroundImage = "linear-gradient(90deg, rgba(255,255,255,.12) 0 18%, rgba(255,255,255,.03) 18% 38%, rgba(255,255,255,.14) 38% 58%, rgba(255,255,255,.04) 58% 78%, rgba(255,255,255,.12) 78% 100%), linear-gradient(180deg, rgba(255,255,255,.10), transparent 46%)";
+      clipStyle.boxShadow = "inset 3px 0 0 0 #5d95ff";
+      clipStyle.borderColor = "rgba(93,149,255,.58)";
+      clipStyle.color = "#eaf1ff";
+    }
     if (isGhostTarget) {
       // 原位置降透明度（仍占位），让 dragGhost 透出在上方
       clipStyle.opacity = 0.4;
@@ -1400,11 +1440,11 @@ export function ArtifactTimeline({ artifact, selectedLayerIds, currentFrame, onS
          */}
         <strong className="timeline-header-title">时间线</strong>
         <span className="timeline-header-stats compact">
-          {laneBuckets.map((bucket, i) => (
-            <span className={`stat ${bucket.count > 0 ? "has" : "empty"}`} key={bucket.id}>
+          {categoryStats.map((stat, i) => (
+            <span className={`stat ${stat.count > 0 ? "has" : "empty"}`} key={stat.id}>
               {i > 0 ? <span className="sep" /> : null}
-              <em className="dot" style={{ background: bucket.accent }} />
-              {bucket.label} {bucket.count}
+              <em className="dot" style={{ background: stat.accent }} />
+              {stat.label} {stat.count}
             </span>
           ))}
           <span className="sep" />· 总时长 {formatTime(durationSeconds)}
@@ -1463,52 +1503,52 @@ export function ArtifactTimeline({ artifact, selectedLayerIds, currentFrame, onS
       />
       <div className="timeline-caption-editor-actions"><span>{captionSaveError || "Enter 完成 · Shift+Enter 换行 · 点击空白处自动保存 · Esc 取消"}</span><button disabled={captionSaving} onClick={cancelCaptionEdit} type="button">取消</button><button className="primary" disabled={captionSaving} onClick={() => void saveCaptionEdit()} type="button">{captionSaving ? "保存中…" : "完成"}</button></div>
     </div> : null}
-    <div className="artifact-layer-timeline-body" style={{ gridTemplateColumns: `${trackHeaderWidth}px minmax(0,1fr)` }}>
+    <div className="artifact-layer-timeline-body" style={{ gridTemplateColumns: `${trackHeaderWidth}px 4px minmax(0,1fr)` }}>
       {/* 折叠模式 · 唯一面板：4 条大轨道头（剪映默认），每条带组级眼睛/锁/音量控件 */}
-      <div className="artifact-track-labels artifact-track-labels-compact" style={{ "--track-height": `${trackHeight + 8}px` } as React.CSSProperties}>
+      <div className="artifact-track-labels artifact-track-labels-compact" ref={labelsRef} style={{ "--track-height": `${trackHeight + 16}px` } as React.CSSProperties}>
         <div className="timeline-ruler-spacer" />
-        {laneBuckets.map((bucket) => {
-          const hidden = isBucketHidden(bucket);
-          const locked = isBucketLocked(bucket);
-          const muted = isBucketMuted(bucket);
-          const hasLayers = bucket.count > 0;
-          const isSelected = selectedBucketId === bucket.id;
+        {trackRows.map((track) => {
+          const hidden = isTrackHidden(track);
+          const locked = isTrackLocked(track);
+          const muted = isTrackMuted(track);
+          const hasLayers = track.count > 0;
+          const isSelected = selectedTrackId === track.id;
           return (
             <div
-              key={bucket.id}
+              key={track.id}
               className={`compact-track-header ${hasLayers ? "has-content" : "empty"} ${isSelected ? "is-selected" : ""}`}
-              style={{ borderLeft: `3px solid ${bucket.accent}` }}
+              style={{ borderLeft: `3px solid ${track.accent}` }}
             >
-              <span className="compact-track-label">{bucket.label}</span>
-              <span className="compact-track-count">{bucket.count}</span>
-              <div className="compact-track-group-controls" role="group" aria-label={`${bucket.label}大轨道控件`}>
-                {(bucket.kindHint === "visual" || bucket.id === "caption") && bucket.id !== "caption" ? (
+              <span className="compact-track-label">{track.label}</span>
+              <span className="compact-track-count">{track.count}</span>
+              <div className="compact-track-group-controls" role="group" aria-label={`${track.label}轨道控件`}>
+                {(track.kindHint === "visual" && track.category !== "caption") ? (
                   <button
-                    aria-label={hidden ? `显示${bucket.label}组` : `隐藏${bucket.label}组`}
+                    aria-label={hidden ? `显示${track.label}` : `隐藏${track.label}`}
                     className={`track-control-btn group-btn ${hidden ? "active" : ""}`}
-                    onClick={(e) => toggleBucketHidden(bucket, e)}
+                    onClick={(e) => toggleTrackHidden(track, e)}
                     onPointerDown={(e) => e.stopPropagation()}
-                    title={hidden ? `该组部分或全部隐藏 · 点击全部显示` : `点击隐藏整组`}
+                    title={hidden ? `该轨道部分或全部隐藏 · 点击全部显示` : `点击隐藏整轨`}
                     type="button"
                   >{hidden ? <EyeOff size={11} /> : <Eye size={11} />}</button>
                 ) : null}
-                {bucket.id === "audio" ? (
+                {track.category === "audio" ? (
                   <button
-                    aria-label={muted ? "取消静音音频组" : "静音音频组"}
+                    aria-label={muted ? "取消静音音频轨" : "静音音频轨"}
                     className={`track-control-btn group-btn ${muted ? "active" : ""}`}
-                    onClick={(e) => toggleBucketMute(bucket, e)}
+                    onClick={(e) => toggleTrackMute(track, e)}
                     onPointerDown={(e) => e.stopPropagation()}
-                    title={muted ? "该组部分或全部静音 · 点击全部取消静音" : "点击静音整组"}
+                    title={muted ? "该轨部分或全部静音 · 点击全部取消静音" : "点击静音整轨"}
                     type="button"
                   >{muted ? <VolumeX size={11} /> : <Volume2 size={11} />}</button>
                 ) : null}
-                {(bucket.id === "media" || bucket.id === "effect") ? (
+                {(track.category === "media" || track.category === "effect") ? (
                   <button
-                    aria-label={locked ? `解锁${bucket.label}组` : `锁定${bucket.label}组`}
+                    aria-label={locked ? `解锁${track.label}` : `锁定${track.label}`}
                     className={`track-control-btn group-btn ${locked ? "active" : ""}`}
-                    onClick={(e) => toggleBucketLocked(bucket, e)}
+                    onClick={(e) => toggleTrackLocked(track, e)}
                     onPointerDown={(e) => e.stopPropagation()}
-                    title={locked ? `该组部分或全部锁定 · 点击全部解锁` : `点击锁定整组`}
+                    title={locked ? `该轨部分或全部锁定 · 点击全部解锁` : `点击锁定整轨`}
                     type="button"
                   >{locked ? <Lock size={11} /> : <LockOpen size={11} />}</button>
                 ) : null}
@@ -1592,53 +1632,35 @@ export function ArtifactTimeline({ artifact, selectedLayerIds, currentFrame, onS
           {dragTooltip ? (
             <div className="timeline-drag-tooltip" style={{ left: dragTooltip.x + 14, top: dragTooltip.y - 22 }} aria-hidden="true">{dragTooltip.text}</div>
           ) : null}
-          {/* 折叠模式唯一 4 条大轨道：特效→字幕→画面→音频，同 lane 多层堆叠视觉 */}
-          <div className="artifact-track-row artifact-track-row-compact effect-lane stacked-lane" style={{ height: trackHeight + 8, position: "relative", borderTop: "1px solid rgba(139,92,246,.15)", background: `linear-gradient(90deg, rgba(255,255,255,.025) 1px, transparent 1px), linear-gradient(180deg, rgba(139,92,246,.04), rgba(139,92,246,0))`, backgroundSize: `${gridSpacing}px 100%, 100% 100%` }}>
-            {effectLayers.map((layer) => (
-              <div key={layer.id} className="stacked-clip-wrapper" style={{ position: "absolute", inset: 0, ...stackingStyleForLayer(layer, effectLayers) }}>
-                {renderClip(layer)}
-                {(() => {
-                  const idx = effectLayers.findIndex((l) => l.id === layer.id);
-                  const total = effectLayers.length;
-                  return total > 1 && idx === total - 1 ? (
-                    <span className="stacking-badge" aria-label={`层级${idx + 1}`} title={`该 lane 共 ${total} 层，此为第 ${idx + 1} 层（顶层）`}>L{idx + 1}/{total}</span>
-                  ) : null;
-                })()}
+          {/* 动态车道：片段不再堆叠在固定大轨中；发生时间重叠时才新增一行。 */}
+          {trackRows.map((track) => {
+            const laneClass = track.category === "effect"
+              ? "effect-lane"
+              : track.category === "caption"
+              ? "caption-lane"
+              : "audio-lane";
+            const accent = track.accent;
+            return (
+              <div
+                key={track.id}
+                className={`artifact-track-row artifact-track-row-compact ${laneClass}`}
+                style={{
+                  height: trackHeight + 16,
+                  position: "relative",
+                  borderTop: `1px solid ${accent}33`,
+                  background: `linear-gradient(90deg, rgba(255,255,255,.03) 1px, transparent 1px), linear-gradient(180deg, ${accent}14, ${accent}05)`,
+                  backgroundSize: `${gridSpacing}px 100%, 100% 100%`,
+                  boxShadow: undefined,
+                }}
+              >
+                {track.category === "caption" ? (
+                  renderCaptionClips()
+                ) : (
+                  track.layers.map((layer) => <Fragment key={layer.id}>{renderClip(layer)}</Fragment>)
+                )}
               </div>
-            ))}
-          </div>
-          <div className="artifact-track-row artifact-track-row-compact caption-lane" style={{ height: trackHeight + 8, borderTop: "1px solid rgba(245,158,11,.18)", background: `linear-gradient(90deg, rgba(255,255,255,.025) 1px, transparent 1px), linear-gradient(180deg, rgba(245,158,11,.045), rgba(245,158,11,0))`, backgroundSize: `${gridSpacing}px 100%, 100% 100%` }}>
-            {renderCaptionClips()}
-          </div>
-          {/* 画面大轨道：突出的车道分隔线（用户反馈"画面轨道还没对齐剪映"的核心视觉补齐） */}
-          <div className="artifact-track-row artifact-track-row-compact media-lane stacked-lane" style={{ height: trackHeight + 8, position: "relative", borderTop: "1px solid rgba(6,182,212,.35)", background: `linear-gradient(90deg, rgba(255,255,255,.025) 1px, transparent 1px), linear-gradient(180deg, rgba(6,182,212,.08), rgba(6,182,212,.01))`, backgroundSize: `${gridSpacing}px 100%, 100% 100%`, boxShadow: "inset 0 1px 0 rgba(6,182,212,.15)" }}>
-            {mediaLayers.map((layer) => (
-              <div key={layer.id} className="stacked-clip-wrapper" style={{ position: "absolute", inset: 0, ...stackingStyleForLayer(layer, mediaLayers) }}>
-                {renderClip(layer)}
-                {(() => {
-                  const idx = mediaLayers.findIndex((l) => l.id === layer.id);
-                  const total = mediaLayers.length;
-                  return total > 1 && idx === total - 1 ? (
-                    <span className="stacking-badge stacking-badge-media" aria-label={`层级${idx + 1}`} title={`画面大轨道共 ${total} 层，此为第 ${idx + 1} 层（顶层）`}>L{idx + 1}/{total}</span>
-                  ) : null;
-                })()}
-              </div>
-            ))}
-          </div>
-          <div className="artifact-track-row artifact-track-row-compact audio-lane stacked-lane" style={{ height: trackHeight + 8, position: "relative", borderTop: "1px solid rgba(16,185,129,.22)", background: `linear-gradient(90deg, rgba(255,255,255,.025) 1px, transparent 1px), linear-gradient(180deg, rgba(16,185,129,.055), rgba(16,185,129,0))`, backgroundSize: `${gridSpacing}px 100%, 100% 100%` }}>
-            {audioLayers.map((layer) => (
-              <div key={layer.id} className="stacked-clip-wrapper" style={{ position: "absolute", inset: 0, ...stackingStyleForLayer(layer, audioLayers) }}>
-                {renderClip(layer)}
-                {(() => {
-                  const idx = audioLayers.findIndex((l) => l.id === layer.id);
-                  const total = audioLayers.length;
-                  return total > 1 && idx === total - 1 ? (
-                    <span className="stacking-badge stacking-badge-audio" aria-label={`层级${idx + 1}`} title={`音频大轨道共 ${total} 条，此为第 ${idx + 1} 条（顶层）`}>L{idx + 1}/{total}</span>
-                  ) : null;
-                })()}
-              </div>
-            ))}
-          </div>
+            );
+          })}
           {marquee ? (() => {
             const cr = contentRef.current?.getBoundingClientRect();
             if (!cr) return null;

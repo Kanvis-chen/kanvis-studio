@@ -2,7 +2,7 @@
 
 > 分析时间：2026-08-16
 > 对象 A：用户下载的开源包 `MotionComponentStudio-open-source-v2`（MIT），Remotion 单文件动效叠加编辑器
-> 对象 B：`03_项目执行库/99_开源与技术资产/01_Kanvis核心产品/kanvis-studio`，CapCut 对齐的本地优先视频剪辑工作台
+> 对象 B：`03_项目执行库_projects/99_开源与技术资产/01_Kanvis核心产品/kanvis-studio`，CapCut 对齐的本地优先视频剪辑工作台
 > 结论先行：两者不是同类竞品，是**互补型**——MCS 做"在已有画面上叠参数化动效图层"，Kanvis 做"从脚本到成片的完整剪辑"。MCS 有一块 Kanvis 明显缺的能力（参数化动效组件库 + 清单协议），值得借鉴；其剪辑底层远弱于 Kanvis，不值得追。
 
 ---

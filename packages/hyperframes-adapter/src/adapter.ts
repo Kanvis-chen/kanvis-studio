@@ -26,6 +26,8 @@ export type VerifiedVideo = {
   durationSeconds: number;
   formatName: string;
   hasAudio?: boolean;
+  pixelFormat?: string;
+  hasAlpha?: boolean;
 };
 
 function parseJsonOutput(output: string): unknown {
@@ -106,6 +108,7 @@ export async function renderHyperFramesProject(input: {
   gpu?: boolean;
   signal?: AbortSignal;
   onOutput?: (stream: "stdout" | "stderr", text: string) => void;
+  format?: "mp4" | "webm" | "mov";
 }): Promise<CommandResult> {
   const projectDir = path.resolve(input.projectDir);
   const outputFile = path.resolve(input.outputFile);
@@ -119,6 +122,7 @@ export async function renderHyperFramesProject(input: {
     "--frames-cache-dir", extractCacheDir,
     "--strict",
   ];
+  if (input.format) extra.push("--format", input.format);
   if (input.gpu !== false) extra.push("--gpu");
   if (input.variables && Object.keys(input.variables).length > 0) {
     extra.push("--variables", JSON.stringify(input.variables), "--strict-variables");
@@ -166,12 +170,18 @@ export async function muxAudioTrack(input: {
   const videoFile = path.resolve(input.videoFile);
   const audioFile = path.resolve(input.audioFile);
   const outputFile = path.resolve(input.outputFile);
+  const outputExtension = path.extname(outputFile).toLowerCase();
   const args = ["-hide_banner", "-loglevel", "error", "-y", "-i", videoFile];
   if ((input.startMs ?? 0) > 0) args.push("-itsoffset", String(input.startMs! / 1_000));
-  args.push("-i", audioFile, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k");
+  args.push("-i", audioFile, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy");
+  if (outputExtension === ".webm") args.push("-c:a", "libopus", "-b:a", "128k");
+  else if (outputExtension === ".mov") args.push("-c:a", "pcm_s16le");
+  else args.push("-c:a", "aac", "-b:a", "192k");
   if (input.volume !== undefined && input.volume !== 1) args.push("-filter:a", `volume=${Math.max(0, input.volume)}`);
   if (input.durationMs && input.durationMs > 0) args.push("-t", String(input.durationMs / 1_000));
-  args.push("-shortest", "-movflags", "+faststart", outputFile);
+  args.push("-shortest");
+  if (outputExtension !== ".webm") args.push("-movflags", "+faststart");
+  args.push(outputFile);
   const result = await runCommand(ffmpegExecutable(), args, {
     cwd: path.dirname(outputFile),
     ...(input.signal ? { signal: input.signal } : {}),
@@ -188,13 +198,15 @@ export async function muxAudioTrack(input: {
  * - gif：动画 GIF，无声，适合社交媒体
  * - prores：Apple ProRes 422，适合后期剪辑
  */
-export type ExportFormat = "mp4" | "webm" | "gif" | "prores";
+export type ExportFormat = "mp4" | "webm" | "gif" | "prores" | "webm-alpha" | "prores-alpha";
 
 export const EXPORT_FORMAT_EXTENSIONS: Record<ExportFormat, string> = {
   mp4: ".mp4",
   webm: ".webm",
   gif: ".gif",
   prores: ".mov",
+  "webm-alpha": ".webm",
+  "prores-alpha": ".mov",
 };
 
 export const EXPORT_FORMAT_MIME_TYPES: Record<ExportFormat, string> = {
@@ -202,6 +214,8 @@ export const EXPORT_FORMAT_MIME_TYPES: Record<ExportFormat, string> = {
   webm: "video/webm",
   gif: "image/gif",
   prores: "video/quicktime",
+  "webm-alpha": "video/webm",
+  "prores-alpha": "video/quicktime",
 };
 
 /**
@@ -231,6 +245,11 @@ export async function transcodeVideo(input: {
     case "prores":
       args.push("-c:v", "prores_ks", "-profile:v", "2", "-pix_fmt", "yuv422p10le", "-c:a", "pcm_s16le");
       break;
+    case "webm-alpha":
+      args.push("-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-auto-alt-ref", "0", "-deadline", "good", "-cpu-used", "2", "-crf", "28", "-b:v", "0", "-row-mt", "1", "-c:a", "libopus", "-b:a", "128k", "-metadata:s:v:0", "alpha_mode=1");
+      break;
+    case "prores-alpha":
+      throw new Error(`${input.format} must be rendered directly by HyperFrames so the alpha channel is preserved.`);
   }
   args.push(outputFile);
   const result = await runCommand(ffmpegExecutable(), args, {
@@ -264,6 +283,7 @@ export async function muxMultipleAudioTracks(input: {
 }): Promise<CommandResult> {
   const videoFile = path.resolve(input.videoFile);
   const outputFile = path.resolve(input.outputFile);
+  const outputExtension = path.extname(outputFile).toLowerCase();
   if (input.audioSources.length === 0) {
     // 无音频源时直接复制视频
     const args = ["-hide_banner", "-loglevel", "error", "-y", "-i", videoFile, "-c", "copy", "-movflags", "+faststart", outputFile];
@@ -331,11 +351,16 @@ export async function muxMultipleAudioTracks(input: {
   // amix 混合所有音频
   filterParts.push(`${mixLabels.join("")}amix=inputs=${input.audioSources.length}:duration=longest:normalize=0[aout]`);
   const filterComplex = filterParts.join(";");
-  args.push("-filter_complex", filterComplex, "-map", "0:v:0", "-map", "[aout]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k");
+  args.push("-filter_complex", filterComplex, "-map", "0:v:0", "-map", "[aout]", "-c:v", "copy");
+  if (outputExtension === ".webm") args.push("-c:a", "libopus", "-b:a", "128k");
+  else if (outputExtension === ".mov") args.push("-c:a", "pcm_s16le");
+  else args.push("-c:a", "aac", "-b:a", "192k");
   if (input.totalDurationMs && input.totalDurationMs > 0) {
     args.push("-t", String(input.totalDurationMs / 1_000));
   }
-  args.push("-shortest", "-movflags", "+faststart", outputFile);
+  args.push("-shortest");
+  if (outputExtension !== ".webm") args.push("-movflags", "+faststart");
+  args.push(outputFile);
   const result = await runCommand(ffmpegExecutable(), args, {
     cwd: path.dirname(outputFile),
     ...(input.signal ? { signal: input.signal } : {}),
@@ -351,13 +376,16 @@ export async function verifyRenderedVideo(filePathInput: string, signal?: AbortS
   if (!info?.isFile() || info.size < 1_024) throw new Error(`Rendered video is missing or implausibly small: ${filePath}`);
   const result = await runCommand(ffprobeExecutable(), [
     "-v", "error",
-    "-show_entries", "format=duration,format_name:stream=codec_type",
+    "-show_entries", "format=duration,format_name:stream=codec_type,pix_fmt:stream_tags=alpha_mode",
     "-of", "json",
     filePath,
   ], { cwd: path.dirname(filePath), ...(signal ? { signal } : {}) });
   if (result.exitCode !== 0) throw new Error(`ffprobe could not decode rendered video: ${result.stderr.trim()}`);
-  const parsed = parseJsonOutput(result.stdout) as { format?: { duration?: string; format_name?: string }; streams?: Array<{ codec_type?: string }> };
+  const parsed = parseJsonOutput(result.stdout) as { format?: { duration?: string; format_name?: string }; streams?: Array<{ codec_type?: string; pix_fmt?: string; tags?: { alpha_mode?: string; ALPHA_MODE?: string } }> };
   const durationSeconds = Number(parsed.format?.duration);
   if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) throw new Error("Rendered video has no positive duration.");
-  return { filePath, sizeBytes: info.size, durationSeconds, formatName: parsed.format?.format_name ?? "unknown", hasAudio: parsed.streams?.some((stream) => stream.codec_type === "audio") ?? false };
+  const videoStream = parsed.streams?.find((stream) => stream.codec_type === "video");
+  const pixelFormat = videoStream?.pix_fmt;
+  const hasAlpha = Boolean(pixelFormat?.includes("a") || videoStream?.tags?.alpha_mode === "1" || videoStream?.tags?.ALPHA_MODE === "1");
+  return { filePath, sizeBytes: info.size, durationSeconds, formatName: parsed.format?.format_name ?? "unknown", hasAudio: parsed.streams?.some((stream) => stream.codec_type === "audio") ?? false, hasAlpha, ...(pixelFormat ? { pixelFormat } : {}) };
 }

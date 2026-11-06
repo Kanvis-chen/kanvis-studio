@@ -34,6 +34,7 @@ export const parameterArtifactEditSchema = z.object({
 export const editableLayerPropertySchema = z.enum([
   "startFrame", "durationFrames", "mediaStartFrame", "x", "y", "width", "height", "rotation", "opacity", "visible", "locked", "text",
   "transitionIn", "transitionOut", "effects", "borderRadius", "objectFit", "objectPosition",
+  "componentId", "motionProps", "backgroundOpacity",
 ]);
 export type EditableLayerProperty = z.infer<typeof editableLayerPropertySchema>;
 
@@ -77,7 +78,8 @@ export const editableLayerSchema = z.object({
   id: identifierSchema,
   sourceLayerId: identifierSchema.optional(),
   name: z.string().min(1).max(160).optional(),
-  kind: z.enum(["video", "audio", "image", "text", "caption", "shape", "motion-graphic"]),
+  kind: z.enum(["video", "audio", "image", "text", "caption", "shape", "motion-graphic", "motion-component"]),
+  assetId: identifierSchema.optional(),
   text: z.string().max(20_000).optional(),
   mediaStartFrame: z.number().int().nonnegative().optional(),
   startFrame: z.number().int().nonnegative(),
@@ -97,6 +99,9 @@ export const editableLayerSchema = z.object({
   borderRadius: z.string().max(200).optional(),
   objectFit: z.enum(["contain", "cover", "fill", "none", "scale-down"]).optional(),
   objectPosition: z.string().max(200).optional(),
+  componentId: z.string().min(1).max(80).optional(),
+  motionProps: z.record(z.string(), z.unknown()).optional(),
+  backgroundOpacity: z.number().finite().min(0).max(1).optional(),
   allowedEdits: z.array(editableLayerPropertySchema).max(15).refine(
     (items) => new Set(items).size === items.length,
     "allowedEdits contains duplicate properties.",
@@ -123,6 +128,9 @@ export const editableLayerPatchSchema = z.object({
   borderRadius: z.string().max(200).nullable().optional(),
   objectFit: z.enum(["contain", "cover", "fill", "none", "scale-down"]).nullable().optional(),
   objectPosition: z.string().max(200).nullable().optional(),
+  componentId: z.string().min(1).max(80).nullable().optional(),
+  motionProps: z.record(z.string(), z.unknown()).nullable().optional(),
+  backgroundOpacity: z.number().finite().min(0).max(1).nullable().optional(),
 }).strict().refine((patch) => Object.keys(patch).length > 0, "Layer patch cannot be empty.");
 export type EditableLayerPatch = z.infer<typeof editableLayerPatchSchema>;
 
@@ -150,7 +158,13 @@ export const deleteLayerArtifactEditSchema = z.object({
   beforeVisible: z.boolean(),
   createdAt: z.string().datetime(),
 }).strict();
-export const artifactEditSchema = z.union([parameterArtifactEditSchema, layerArtifactEditSchema, splitLayerArtifactEditSchema, deleteLayerArtifactEditSchema]);
+export const addLayerArtifactEditSchema = z.object({
+  id: identifierSchema,
+  kind: z.literal("add-layer"),
+  layer: editableLayerSchema,
+  createdAt: z.string().datetime(),
+}).strict();
+export const artifactEditSchema = z.union([parameterArtifactEditSchema, layerArtifactEditSchema, splitLayerArtifactEditSchema, deleteLayerArtifactEditSchema, addLayerArtifactEditSchema]);
 export type ArtifactEdit = z.infer<typeof artifactEditSchema>;
 
 export const artifactStatusSchema = z.enum(["building", "preview-ready", "rendering", "rendered", "failed"]);
@@ -174,6 +188,17 @@ export const visualArtifactSchema = z.object({
   }).strict(),
   canvas: editableCanvasSchema.optional(),
   editableLayers: z.array(editableLayerSchema).max(10_000).default([]),
+  ignoredQualityIssues: z.array(z.string().min(1).max(256)).max(1_000).refine(
+    (items) => new Set(items).size === items.length,
+    "ignoredQualityIssues contains duplicate entries.",
+  ).optional(),
+  motionPackageVersions: z.array(z.object({
+    id: identifierSchema,
+    name: z.string().min(1).max(160),
+    sourceHash: z.string().regex(/^[a-f0-9]{16}$/),
+    importedAt: z.string().datetime(),
+    payload: z.string().min(1).max(1_000_000),
+  }).strict()).max(50).optional(),
   outputs: z.array(z.object({
     kind: z.enum(["video", "image", "captions", "project", "audio"]),
     relativePath: controlledPathSchema,
@@ -260,6 +285,18 @@ export function updateArtifactParameter(input: {
 }
 
 function applyArtifactEdit(artifact: VisualArtifact, edit: ArtifactEdit, direction: "undo" | "redo"): VisualArtifact {
+  if (edit.kind === "add-layer") {
+    const layers = [...artifact.editableLayers];
+    if (direction === "undo") {
+      const index = layers.findIndex((layer) => layer.id === edit.layer.id);
+      if (index < 0) throw new Error(`Added layer not found: ${edit.layer.id}`);
+      layers.splice(index, 1);
+    } else {
+      if (layers.some((layer) => layer.id === edit.layer.id)) throw new Error(`Added layer already exists: ${edit.layer.id}`);
+      layers.push(edit.layer);
+    }
+    return visualArtifactSchema.parse({ ...artifact, editRevision: artifact.editRevision + 1, status: artifact.status === "rendered" ? "preview-ready" : artifact.status, editableLayers: layers, history: direction === "undo" ? artifact.history.slice(0, -1) : [...artifact.history, edit], redoStack: direction === "undo" ? [...artifact.redoStack, edit] : artifact.redoStack.slice(0, -1), updatedAt: new Date().toISOString() });
+  }
   if (edit.kind === "layer") {
     const index = artifact.editableLayers.findIndex((layer) => layer.id === edit.layerId);
     if (index < 0) throw new Error(`Editable layer not found: ${edit.layerId}`);
@@ -494,6 +531,47 @@ export function deleteArtifactLayer(input: {
     editRevision: input.artifact.editRevision + 1,
     status: input.artifact.status === "rendered" ? "preview-ready" : input.artifact.status,
     editableLayers: layers,
+    history: [...input.artifact.history, edit],
+    redoStack: [],
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+export function addArtifactLayer(input: {
+  artifact: VisualArtifact;
+  baseRevision: number;
+  layer: Omit<EditableLayer, "deleted" | "allowedEdits"> & { allowedEdits?: EditableLayerProperty[] };
+  editId?: string;
+}): VisualArtifact {
+  if (input.baseRevision !== input.artifact.editRevision) {
+    throw new Error(`Artifact revision conflict: expected ${input.artifact.editRevision}, received ${input.baseRevision}.`);
+  }
+  if (input.artifact.editableLayers.some((layer) => layer.id === input.layer.id)) {
+    throw new Error(`Editable layer already exists: ${input.layer.id}`);
+  }
+  const defaultAllowedEdits: EditableLayerProperty[] = ["startFrame", "durationFrames", "x", "y", "width", "height", "rotation", "opacity", "visible", "locked"];
+  if (input.layer.kind === "text" || input.layer.kind === "caption" || input.layer.kind === "motion-component") {
+    defaultAllowedEdits.push("text");
+  }
+  if (input.layer.kind === "motion-component") {
+    defaultAllowedEdits.push("componentId", "motionProps", "backgroundOpacity");
+  }
+  const newLayer: EditableLayer = editableLayerSchema.parse({
+    deleted: false,
+    allowedEdits: input.layer.allowedEdits ?? defaultAllowedEdits,
+    ...input.layer,
+  });
+  const edit: ArtifactEdit = {
+    id: input.editId ?? `edit-${input.artifact.editRevision + 1}`,
+    kind: "add-layer",
+    layer: newLayer,
+    createdAt: new Date().toISOString(),
+  };
+  return visualArtifactSchema.parse({
+    ...input.artifact,
+    editRevision: input.artifact.editRevision + 1,
+    status: input.artifact.status === "rendered" ? "preview-ready" : input.artifact.status,
+    editableLayers: [...input.artifact.editableLayers, newLayer],
     history: [...input.artifact.history, edit],
     redoStack: [],
     updatedAt: new Date().toISOString(),

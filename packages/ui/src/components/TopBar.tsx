@@ -6,6 +6,14 @@ import { cancelRender, getArtifact, openExistingProject, startRender, type Expor
 import { isEmbedMode, useEditorStore } from "../store";
 import { KANVIS_HOMEPAGE_URL } from "../website";
 
+export function exportUnavailableReason(artifact: ResolvedArtifactClient["artifact"] | null): string | null {
+  if (!artifact) return "正在读取视频项目。";
+  if (!artifact.capabilities.render) return "当前视频项目仅支持预览，不能导出。";
+  if (!artifact.compositionId) return "视频项目缺少合成标识。";
+  if (!["preview-ready", "rendered", "failed"].includes(artifact.status)) return `视频项目状态为 ${artifact.status}，暂时不能导出。`;
+  return null;
+}
+
 export function TopBar() {
   const { project, mode, connection, connectionMessage, setMode, undo, redo, load } = useEditorStore();
   const [renderable, setRenderable] = useState(false);
@@ -27,7 +35,7 @@ export function TopBar() {
   useEffect(() => {
     const refresh = () => void getArtifact().then((result) => {
       setResolvedArtifact(result);
-      setRenderable(Boolean(result?.artifact.capabilities.render && ["preview-ready", "rendered", "failed"].includes(result.artifact.status)));
+      setRenderable(exportUnavailableReason(result?.artifact ?? null) === null);
       setArtifactHistory({ undo: Boolean(result?.artifact.history.length), redo: Boolean(result?.artifact.redoStack.length) });
     }).catch(() => { setResolvedArtifact(null); setRenderable(false); setArtifactHistory({ undo: false, redo: false }); });
     refresh();
@@ -143,7 +151,7 @@ function ExportDialog({ active, artifact, embedded, error, format, job, onCancel
   const canvas = artifact?.artifact.canvas;
   const videoOutputIndex = artifact?.artifact.outputs.findIndex((output) => output.kind === "video") ?? -1;
   const videoOutput = videoOutputIndex >= 0 ? artifact?.outputs[videoOutputIndex] : undefined;
-  const fileName = videoOutput?.absolutePath.split(/[\\/]/).at(-1) ?? job?.outputFile?.split(/[\\/]/).at(-1) ?? `Kanvis-export.${format === "prores" ? "mov" : format}`;
+  const fileName = videoOutput?.absolutePath.split(/[\\/]/).at(-1) ?? job?.outputFile?.split(/[\\/]/).at(-1) ?? `Kanvis-export.${format.includes("prores") ? "mov" : format.includes("webm") ? "webm" : format}`;
   const staleOutput = artifact?.artifact.status === "preview-ready" && videoOutputIndex >= 0;
   const running = job?.status === "queued" || job?.status === "running";
   const succeeded = job?.status === "succeeded";
@@ -160,6 +168,8 @@ function ExportDialog({ active, artifact, embedded, error, format, job, onCancel
     { value: "webm", title: "WebM", detail: "VP9 + Opus · 开放格式", codec: "WebM · VP9 + Opus" },
     { value: "gif", title: "GIF", detail: "动画 · 无音频 · 社交分享", codec: "GIF · 动画" },
     { value: "prores", title: "ProRes", detail: "Apple ProRes 422 · 后期剪辑", codec: "ProRes 422 · MOV" },
+    { value: "webm-alpha", title: "透明 WebM", detail: "VP9 Alpha · 网页与剪辑叠加层", codec: "WebM · VP9 Alpha" },
+    { value: "prores-alpha", title: "透明 MOV", detail: "ProRes 4444 Alpha · 专业后期", codec: "MOV · ProRes 4444 Alpha" },
   ];
   const currentFormat = formatOptions.find((option) => option.value === format) ?? formatOptions[0]!;
 

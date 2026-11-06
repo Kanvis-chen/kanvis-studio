@@ -1,10 +1,13 @@
 // Kanvis Video Copyright (c) 2026 Kanvis Chen MIT License - https://opensource.org/licenses/MIT
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import {
+  addArtifactLayer,
   deleteArtifactLayer,
   redoArtifactEdit,
+  renderMotionComponentSvg,
   RevisionConflictError,
   splitArtifactLayer,
   undoArtifactEdit,
@@ -30,6 +33,12 @@ const MEDIA_KINDS = new Set<EditableLayer["kind"]>(["video", "audio", "image"]);
 const BASE_EDITABLE_PROPS: EditableLayer["allowedEdits"] = ["startFrame", "durationFrames", "x", "y", "width", "height", "rotation", "opacity", "visible", "locked"];
 const TIMING_EDITABLE_PROPS: EditableLayer["allowedEdits"] = ["startFrame", "durationFrames"];
 const TEXT_EDITABLE_PROPS: EditableLayer["allowedEdits"] = ["text"];
+const GENERATED_OVERLAY_START = "<!-- KANVIS_GENERATED_OVERLAY_START -->";
+const GENERATED_OVERLAY_END = "<!-- KANVIS_GENERATED_OVERLAY_END -->";
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
 
 /**
  * 从 project 数据生成时间线图层（fallback），确保每次打开都有时间线。
@@ -247,6 +256,40 @@ export class ArtifactStore {
     });
   }
 
+  async setQualityIssueIgnored(input: { baseRevision: number; issueKey: string; ignored: boolean }): Promise<ResolvedArtifact> {
+    return this.enqueue(async () => {
+      const current = await this.load();
+      if (!current) throw new Error("No Kanvis artifact is available to update.");
+      if (input.baseRevision !== current.artifact.editRevision) {
+        throw new RevisionConflictError(input.baseRevision, current.artifact.editRevision);
+      }
+      const keys = new Set(current.artifact.ignoredQualityIssues ?? []);
+      if (input.ignored) keys.add(input.issueKey);
+      else keys.delete(input.issueKey);
+      return this.writeNow({
+        ...current.artifact,
+        ignoredQualityIssues: [...keys],
+        editRevision: current.artifact.editRevision + 1,
+        updatedAt: new Date().toISOString(),
+      });
+    });
+  }
+
+  async registerMotionPackageVersion(input: { baseRevision: number; name: string; payload: string }): Promise<{ resolved: ResolvedArtifact; versionId: string }> {
+    return this.enqueue(async () => {
+      const current = await this.load();
+      if (!current) throw new Error("No Kanvis artifact is available to update.");
+      if (input.baseRevision !== current.artifact.editRevision) throw new RevisionConflictError(input.baseRevision, current.artifact.editRevision);
+      const sourceHash = createHash("sha256").update(input.payload).digest("hex").slice(0, 16);
+      const existing = (current.artifact.motionPackageVersions ?? []).find((item) => item.sourceHash === sourceHash);
+      if (existing) return { resolved: current, versionId: existing.id };
+      const versionId = `motion-package-${randomUUID()}`;
+      const versions = [...(current.artifact.motionPackageVersions ?? []), { id: versionId, name: input.name, sourceHash, importedAt: new Date().toISOString(), payload: input.payload }].slice(-50);
+      const resolved = await this.writeNow({ ...current.artifact, motionPackageVersions: versions, editRevision: current.artifact.editRevision + 1, updatedAt: new Date().toISOString() });
+      return { resolved, versionId };
+    });
+  }
+
   async updateParameter(input: { baseRevision: number; parameterId: string; value: EditableParameterValue }): Promise<ResolvedArtifact> {
     return this.update((artifact) => updateArtifactParameter({ artifact, ...input }));
   }
@@ -322,6 +365,39 @@ export class ArtifactStore {
     });
   }
 
+  async synchronizeGeneratedOverlay(project: VisualHyperProject): Promise<boolean> {
+    return this.enqueue(async () => {
+      const current = await this.load();
+      if (!current?.artifact.canvas) return false;
+      const htmlFile = assertPathInside(this.projectDir, path.join(current.engineProjectDir, "index.html"));
+      const source = await readFile(htmlFile, "utf8");
+      const canvas = current.artifact.canvas;
+      const generatedLayers = current.artifact.editableLayers.filter((layer) => !layer.deleted && layer.visible && (layer.kind === "motion-component" || Boolean(layer.assetId)));
+      const markup = generatedLayers.map((layer) => {
+        const asset = layer.assetId ? project.assets.find((item) => item.id === layer.assetId) : undefined;
+        const assetPath = asset ? path.relative(current.engineProjectDir, path.join(this.projectDir, asset.relativePath)).split(path.sep).join("/") : "";
+        const attributes = `id="kanvis-generated-${escapeHtml(layer.id)}" data-kanvis-generated-layer="${escapeHtml(layer.id)}" data-start-frame="${layer.startFrame}" data-duration-frames="${layer.durationFrames}"`;
+        const visualStyle = `position:absolute;z-index:900;left:${layer.x}px;top:${layer.y}px;width:${layer.width}px;height:${layer.height}px;opacity:${layer.opacity};transform:rotate(${layer.rotation}deg);overflow:hidden;`;
+        const base = `${attributes} style="${visualStyle}"`;
+        if (asset?.kind === "image") return `<img ${attributes} src="${escapeHtml(assetPath)}" style="${visualStyle}object-fit:${escapeHtml(layer.objectFit ?? "cover")};" />`;
+        if (asset?.kind === "video") return `<video ${base} src="${escapeHtml(assetPath)}" playsinline muted></video>`;
+        if (asset?.kind === "audio") return "";
+        const componentId = layer.componentId ?? "TitleReveal";
+        const content = renderMotionComponentSvg({ componentId, props: { ...(layer.motionProps ?? {}), backgroundOpacity: layer.backgroundOpacity ?? .82 }, frame: 18, width: layer.width, height: layer.height });
+        return `<div ${base} data-component-id="${escapeHtml(componentId)}" class="kanvis-generated-motion">${content}</div>`;
+      }).join("\n");
+      const block = `${GENERATED_OVERLAY_START}\n<style id="kanvis-generated-overlay-style">.kanvis-generated-motion{--p:0;box-sizing:border-box;transform-origin:center}.kanvis-generated-motion svg{width:100%;height:100%;display:block}</style>\n${markup}\n<script id="kanvis-generated-overlay-runtime">(()=>{const fps=${canvas.fps};const nodes=[...document.querySelectorAll('[data-kanvis-generated-layer]')];const render=t=>nodes.forEach(n=>{const start=Number(n.dataset.startFrame)/fps,duration=Number(n.dataset.durationFrames)/fps,p=Math.max(0,Math.min(1,(t-start)/Math.max(.001,duration))),e=1-Math.pow(1-Math.min(1,p*3),3);const active=t>=start&&t<start+duration;n.style.visibility=active?'visible':'hidden';n.style.setProperty('--p',String(e));n.style.opacity=String(e);n.style.transform='translateY('+((1-e)*28)+'px) scale('+(0.94+e*0.06)+')'});window.addEventListener('hf-seek',e=>render(Number(e.detail?.time||0)));render(0)})()</script>\n${GENERATED_OVERLAY_END}`;
+      const pattern = new RegExp(`${GENERATED_OVERLAY_START}[\\s\\S]*?${GENERATED_OVERLAY_END}`, "g");
+      const withoutOld = source.replace(pattern, "");
+      const next = withoutOld.replace(/<\/body>/i, `${block}\n</body>`);
+      if (next === source) return false;
+      const temporary = `${htmlFile}.${process.pid}.${Date.now()}.tmp`;
+      await writeFile(temporary, next, { encoding: "utf8", flag: "wx" });
+      try { await rename(temporary, htmlFile); } catch (error) { await unlink(temporary).catch(() => undefined); throw error; }
+      return true;
+    });
+  }
+
   async updateLayer(input: { baseRevision: number; layerId: string; patch: EditableLayerPatch }): Promise<ResolvedArtifact> {
     return this.enqueue(async () => {
       const current = await this.load();
@@ -361,6 +437,21 @@ export class ArtifactStore {
       }
       const next = deleteArtifactLayer({ artifact: current.artifact, ...input });
       await this.writeLayerOverrides(current, next);
+      const result = await this.writeNow(next);
+      return { ...result, engineHtmlPatched: this.didLayerTimingChange(current.artifact, next) };
+    });
+  }
+
+  async addLayer(input: { baseRevision: number; layer: Parameters<typeof addArtifactLayer>[0]["layer"] }): Promise<ResolvedArtifact> {
+    return this.enqueue(async () => {
+      const current = await this.load();
+      if (!current) throw new Error("No Kanvis artifact is available to update.");
+      if (input.baseRevision !== current.artifact.editRevision) {
+        throw new RevisionConflictError(input.baseRevision, current.artifact.editRevision);
+      }
+      const next = addArtifactLayer({ artifact: current.artifact, baseRevision: input.baseRevision, layer: input.layer });
+      await this.writeLayerOverrides(current, next);
+      await this.patchEngineHtmlForLayerTiming(current, next);
       const result = await this.writeNow(next);
       return { ...result, engineHtmlPatched: this.didLayerTimingChange(current.artifact, next) };
     });

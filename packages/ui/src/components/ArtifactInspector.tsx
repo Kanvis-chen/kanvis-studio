@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { AudioItem, EditableLayer, EditableLayerPatch, LayerEffects, LayerTransition, VisualArtifact } from "@visualhyper/core";
+import { getMotionCatalogItem } from "@visualhyper/core";
 
 import { ArrowRightLeft, Layers, Move, Sparkles, Type, Volume2 } from "lucide-react";
 
@@ -166,8 +167,9 @@ export function ArtifactInspector({ artifact, layer, selectedLayerCount, onDraft
     setTextDirty(false);
   };
 
-  const supportsVisualControls = layer.kind === "text" || layer.kind === "shape" || layer.kind === "image" || layer.kind === "video" || layer.kind === "motion-graphic";
+  const supportsVisualControls = layer.kind === "text" || layer.kind === "shape" || layer.kind === "image" || layer.kind === "video" || layer.kind === "motion-graphic" || layer.kind === "motion-component";
   const isCaptionLayer = layer.kind === "caption";
+  const motionItem = layer.kind === "motion-component" ? getMotionCatalogItem(layer.componentId) : undefined;
   // 找到当前播放头对应的字幕（字幕样式的编辑对象）
   const activeCaption = useMemo(() => {
     if (!isCaptionLayer) return undefined;
@@ -194,6 +196,32 @@ export function ArtifactInspector({ artifact, layer, selectedLayerCount, onDraft
         <div className="artifact-layer-time"><span>开始 {(layer.startFrame / (artifact.canvas?.fps ?? 30)).toFixed(2)}s</span><span>持续 {(layer.durationFrames / (artifact.canvas?.fps ?? 30)).toFixed(2)}s</span></div>
       </>
     )}
+
+    {layer.kind === "motion-component" ? section("text", "artifact-motion-panel", <Sparkles size={14} />, motionItem?.source === "external-motion-pack" ? "动效场景" : "动效组件", motionItem?.name ?? layer.componentId ?? "未选择",
+      <div className="artifact-layer-field-stack">
+        <label className="artifact-layer-field"><span>场景</span><input readOnly value={motionItem?.name ?? layer.componentId ?? ""} /></label>
+        {motionItem?.source === "external-motion-pack" ? <>
+          <label className="artifact-layer-field"><span>成熟度</span><input readOnly value={String((layer.motionProps ?? {})._status === "stable" ? "稳定" : "候选")} /></label>
+          <label className="artifact-layer-field"><span>接续方式</span><input readOnly value={motionItem.entryMode === "independent" ? "独立场景" : "组合场景"} /></label>
+        </> : null}
+        <label className="artifact-layer-field"><span>底板不透明度</span><input max={1} min={0} step={0.05} type="range" value={layer.backgroundOpacity ?? 0.82} onChange={(event) => { const value = Number(event.target.value); updateDraft({ ...draftRef.current!, backgroundOpacity: value }); void onCommit(layer.id, { backgroundOpacity: value }); }} /></label>
+        {Object.entries(motionItem?.propsSchema ?? ((layer.motionProps ?? {})._propsSchema as Record<string, { type: string; label?: string; default?: unknown }> | undefined) ?? {}).filter(([key]) => !key.startsWith("_")).map(([key, schema]) => (
+          <label className="artifact-layer-field" key={key}>
+            <span>{schema.label ?? key}</span>
+            <input
+              placeholder={["image", "video", "talk", "sequence", "wall-sprites"].includes(schema.type) ? "项目内素材路径" : undefined}
+              type={schema.type === "color" ? "color" : schema.type === "number" ? "number" : "text"}
+              value={String((layer.motionProps ?? {})[key] ?? schema.default ?? "")}
+              onChange={(event) => {
+                const next = { ...(layer.motionProps ?? {}), [key]: schema.type === "number" ? Number(event.target.value) : event.target.value };
+                updateDraft({ ...draftRef.current!, motionProps: next });
+                void onCommit(layer.id, { motionProps: next });
+              }}
+            />
+          </label>
+        ))}
+      </div>
+    ) : null}
 
     {/* 字幕样式 (Caption Style) — 仅字幕图层显示 */}
     {isCaptionLayer && activeCaption ? section("caption-style", "artifact-caption-style-panel", <Sparkles size={14} />, "字幕样式", activeCaption.style?.preset ?? "默认",

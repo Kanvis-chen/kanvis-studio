@@ -8,3 +8,4 @@ export * from "./artifact-watcher.js";
 export * from "./render-job-manager.js";
 export * from "./preview-manager.js";
 export * from "./external-mcp.js";
+export * from "./remotion-intake.js";

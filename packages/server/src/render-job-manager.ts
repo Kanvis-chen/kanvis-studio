@@ -31,6 +31,7 @@ export type RenderExecutor = {
     variables?: Record<string, string | number | boolean>;
     signal?: AbortSignal;
     onOutput?: (stream: "stdout" | "stderr", text: string) => void;
+    format?: "mp4" | "webm" | "mov";
   }) => Promise<unknown>;
   verify: (filePath: string, signal?: AbortSignal) => Promise<VerifiedVideo>;
   muxAudio?: (input: {
@@ -93,6 +94,7 @@ export class RenderJobManager {
     if (!resolved.artifact.capabilities.render) throw new Error("This video project does not support rendering.");
     if (!resolved.artifact.compositionId) throw new Error("The video project has no HyperFrames composition id.");
     await this.artifactStore.synchronizeEngineHtmlLayerTiming();
+    await this.artifactStore.synchronizeGeneratedOverlay(project);
 
     const jobId = `render-${randomUUID()}`;
     // Artifact output paths are resolved relative to the native engine project.
@@ -173,15 +175,16 @@ export class RenderJobManager {
     const startedAt = new Date().toISOString();
     let job: Job = { ...queued, status: "running", progress: 0.05, message: "检查 HyperFrames 项目", startedAt };
     const hasAudio = audioSources.length > 0;
-    const hasTranscode = format !== "mp4" && Boolean(this.executor.transcode);
-    // 当需要转码时，先渲染到中间 MP4 文件，再转码为目标格式
-    const intermediateExt = hasTranscode ? ".mp4" : EXPORT_FORMAT_EXTENSIONS[format];
+    const alphaFormat = format === "webm-alpha" || format === "prores-alpha";
+    const hasTranscode = format !== "mp4" && format !== "prores-alpha" && Boolean(this.executor.transcode);
+    // 普通格式从 MP4 转码；透明 WebM 必须从保留 Alpha 的 ProRes 4444 中间片转码。
+    const intermediateExt = format === "webm-alpha" ? ".mov" : hasTranscode ? ".mp4" : EXPORT_FORMAT_EXTENSIONS[format];
     const finalOutputFile = outputFile;
     const renderOutputFile = hasTranscode
       ? outputFile.replace(/\.[^.]+$/, intermediateExt)
       : outputFile;
     const videoOnlyFile = hasAudio && (this.executor.muxAudio || this.executor.muxMultipleAudio)
-      ? renderOutputFile.replace(/\.mp4$/i, ".video-only.mp4")
+      ? path.join(path.dirname(renderOutputFile), `${path.basename(renderOutputFile, path.extname(renderOutputFile))}.video-only${path.extname(renderOutputFile)}`)
       : renderOutputFile;
     await this.projectStore.upsertJob(job);
     try {
@@ -247,6 +250,7 @@ export class RenderJobManager {
             void this.projectStore.upsertJob(job);
           }
         },
+        ...(alphaFormat ? { format: "mov" as const } : {}),
       });
       if (hasAudio) {
         job = { ...job, progress: 0.91, message: audioSources.length > 1 ? `正在混音 ${audioSources.length} 条音轨` : "正在合成原声" };
@@ -292,6 +296,9 @@ export class RenderJobManager {
       job = { ...job, progress: 0.93, message: "正在验证输出" };
       await this.projectStore.upsertJob(job);
       const verified = await this.executor.verify(renderOutputFile, controller.signal);
+      if (alphaFormat && verified.hasAlpha !== true) {
+        throw new Error(`透明导出没有检测到 Alpha 像素格式（实际：${verified.pixelFormat ?? "unknown"}）。`);
+      }
       if (hasAudio && verified.hasAudio !== true) {
         throw new Error("最终视频未检测到音频轨道，已停止交付以避免生成无声视频。");
       }
@@ -309,6 +316,9 @@ export class RenderJobManager {
         // GIF 无音频，跳过音频校验；其他格式重新验证
         if (format !== "gif") {
           const reverified = await this.executor.verify(finalOutputFile, controller.signal);
+          if (format === "webm-alpha" && reverified.hasAlpha !== true) {
+            throw new Error(`透明 WebM 转码后没有检测到 Alpha（实际：${reverified.pixelFormat ?? "unknown"}）。`);
+          }
           finalFilePath = reverified.filePath;
         } else {
           finalFilePath = finalOutputFile;
