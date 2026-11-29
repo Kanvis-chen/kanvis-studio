@@ -173,7 +173,7 @@ const createInstance = (
       ...definition.defaultPosition,
       ...(overrides.position ?? {}),
     },
-    backgroundOpacity: clamp(overrides.backgroundOpacity ?? 0.9, 0, 1),
+    backgroundOpacity: clamp(overrides.backgroundOpacity ?? 0.95, 0, 1),
     props: {
       ...defaultsFromDefinition(definition),
       ...(overrides.props ?? {}),
@@ -229,7 +229,6 @@ const StudioPreviewComposition = ({
                 style={{
                   transform: `translate(${instance.position.x}px, ${instance.position.y}px) scale(${instance.position.scale})`,
                   transformOrigin: "0 0",
-                  opacity: Math.max(0, Math.min(1, Number(instance.backgroundOpacity ?? 0.9))),
                 }}
               >
                 <Comp
@@ -335,29 +334,31 @@ const buildDemoInstances = (
     props: Record<string, unknown>;
   }> = [
     {
-      id: "DeltaBadge",
+      id: "RadialTicks",
       from: 0,
       dur: at(4.5),
       x: 70,
       y: 120,
       scale: 0.9,
       props: {
-        title: "KANVIS V3 演示",
-        value: "69 动效",
+        title: "KANVIS V3 引擎",
+        value: "96%",
         subtitle: "开箱即用 · 拖拽编辑",
+        accentColor: "#2fd6a3",
       },
     },
     {
-      id: "MetricFocus",
+      id: "FlipCounter",
       from: at(4.0),
       dur: at(5.0),
       x: 70,
       y: 220,
       scale: 0.9,
       props: {
-        title: "剪辑提效",
-        value: "9.6×",
-        subtitle: "所见即所得 · 本地极速渲染",
+        title: "内置动效组件",
+        value: "69",
+        subtitle: "可自定义改字调色",
+        accentColor: "#38bdf8",
       },
     },
     {

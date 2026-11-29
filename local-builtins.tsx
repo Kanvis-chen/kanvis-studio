@@ -279,34 +279,40 @@ const BuiltInCatalogComponent = (rawProps: Record<string, unknown>) => {
     position: "absolute",
     inset: 0,
     overflow: "hidden",
-    borderRadius: 28,
-    border: "none",
-    background: `linear-gradient(145deg, ${rgba("#07111f", backgroundOpacity)}, ${rgba("#05070d", backgroundOpacity * 0.88)})`,
+    borderRadius: 24,
+    border:
+      backgroundOpacity > 0
+        ? `1.5px solid ${rgba(accent, 0.48)}`
+        : "none",
+    background: `linear-gradient(145deg, ${rgba("#081324", Math.min(1, backgroundOpacity * 1.04))}, ${rgba("#040812", Math.min(1, backgroundOpacity * 0.98))})`,
     boxShadow:
       backgroundOpacity > 0
-        ? `0 28px 80px ${rgba("#000000", backgroundOpacity * 0.46)}, inset 0 1px 0 ${rgba("#ffffff", backgroundOpacity * 0.1)}`
+        ? `0 24px 64px ${rgba("#000000", backgroundOpacity * 0.62)}, 0 0 28px ${rgba(accent, backgroundOpacity * 0.14)}, inset 0 1px 0 ${rgba("#ffffff", backgroundOpacity * 0.22)}`
         : "none",
     backdropFilter:
-      backgroundOpacity > 0 ? `blur(${18 * backgroundOpacity}px)` : "none",
+      backgroundOpacity > 0 ? `blur(${20 * backgroundOpacity}px)` : "none",
   };
   const eyebrowStyle: CSSProperties = {
     color: accent,
     fontSize: 16,
     fontWeight: 800,
-    letterSpacing: 4,
+    letterSpacing: 3.5,
     textTransform: "uppercase",
+    textShadow: `0 0 14px ${rgba(accent, 0.4)}`,
   };
   const titleStyle: CSSProperties = {
     margin: 0,
     fontSize: 38,
     lineHeight: 1.08,
-    fontWeight: 760,
-    letterSpacing: -1.2,
+    fontWeight: 800,
+    letterSpacing: -1,
+    color: "#ffffff",
   };
   const mutedStyle: CSSProperties = {
-    color: "rgba(231,241,255,.62)",
+    color: "rgba(238,246,255,.86)",
     fontSize: 17,
-    letterSpacing: 1.2,
+    fontWeight: 500,
+    letterSpacing: 0.8,
   };
   const chipStyle: CSSProperties = {
     padding: "9px 14px",
