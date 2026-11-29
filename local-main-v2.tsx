@@ -24,6 +24,11 @@ import {
   isBuiltInDefinition,
   mergeWithBuiltInDefinitions,
 } from "./local-builtins";
+import { FX_DEFINITIONS } from "./local-fx-cards";
+import {
+  TemplateCenterPanel,
+  type CloudTemplateItem,
+} from "./local-template-center";
 import "./local-styles.css";
 
 type Notice = { tone: "ok" | "error" | "info"; text: string } | null;
@@ -273,6 +278,11 @@ const App = () => {
   const [videoUrl, setVideoUrl] = useState("");
   const [videoDuration, setVideoDuration] = useState(6);
   const [notice, setNotice] = useState<Notice>(null);
+  const [templateCenterOpen, setTemplateCenterOpen] = useState(false);
+  const isProEdition = useMemo(
+    () => !FX_DEFINITIONS[0]?.name?.startsWith("🔒"),
+    [],
+  );
   const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
   const [apiBaseUrl, setApiBaseUrl] = useState(() => {
     try {
@@ -296,6 +306,28 @@ const App = () => {
     );
     setApiSettingsOpen(false);
     setNotice({ tone: "ok", text: "API 接口配置已保存到本机浏览器" });
+  };
+  const applyCloudTemplate = (tpl: CloudTemplateItem) => {
+    const matched = tpl.presetComponents
+      .map((id) => definitions.find((d) => d.id === id))
+      .filter((d): d is MotionComponentDefinition => Boolean(d));
+    const chosen = matched.length > 0 ? matched : definitions.slice(0, 3);
+    const created: MotionInstance[] = chosen.map((def, idx) => ({
+      instanceId: `tpl-${Date.now()}-${idx}`,
+      componentId: def.id,
+      trackId: idx === 0 ? "track-1" : "track-2",
+      from: idx * 30,
+      durationInFrames: def.durationInFrames || 150,
+      position: { ...def.defaultPosition },
+      props: { ...def.defaultProps },
+    }));
+    setInstances((prev) => [...prev, ...created]);
+    if (created[0]) {
+      setSelectedInstanceId(created[0].instanceId);
+      setSelectedInstanceIds([created[0].instanceId]);
+    }
+    setTemplateCenterOpen(false);
+    setNotice({ tone: "ok", text: `已套用模板「${tpl.title}」（新增 ${created.length} 个动效层到时间轴）` });
   };
   const [rendering, setRendering] = useState(false);
   const [renderProgress, setRenderProgress] =
@@ -2359,6 +2391,13 @@ const App = () => {
           </span>
           <button
             className="secondary"
+            onClick={() => setTemplateCenterOpen(true)}
+            title="打开云端模板中心（口播 / 知识讲解 / 视觉创意 / 产品宣传）"
+          >
+            🎬 模板中心
+          </button>
+          <button
+            className="secondary"
             onClick={() => setApiSettingsOpen(true)}
             title="配置 AI 接口与中转 Key"
           >
@@ -3325,6 +3364,15 @@ const App = () => {
           </div>
         </>
       ) : null}
+      {templateCenterOpen ? (
+        <TemplateCenterPanel
+          isProEdition={isProEdition}
+          onClose={() => setTemplateCenterOpen(false)}
+          onApplyTemplate={applyCloudTemplate}
+          onOpenApiSettings={() => setApiSettingsOpen(true)}
+        />
+      ) : null}
+
       {apiSettingsOpen ? (
         <div
           style={{
