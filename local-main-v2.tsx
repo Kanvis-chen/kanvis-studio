@@ -379,7 +379,7 @@ const buildDemoInstances = (
       id: "LineTrend",
       from: at(14.5),
       dur: at(5.5),
-      x: 1180,
+      x: 1220,
       y: 200,
       scale: 0.88,
       props: {
@@ -392,7 +392,7 @@ const buildDemoInstances = (
       id: "StatGrid",
       from: at(20.0),
       dur: Math.max(3, total - at(20.0)),
-      x: 1180,
+      x: 1300,
       y: 180,
       scale: 0.85,
       props: {
@@ -2947,6 +2947,7 @@ const App = () => {
                         width: `${(definition.bounds.width / 1920) * 100}%`,
                         height: `${(definition.bounds.height / 1080) * 100}%`,
                         transform: `scale(${instance.position.scale})`,
+                        transformOrigin: "0 0",
                         zIndex: isSelected ? 40 + stackIndex : 20 + stackIndex,
                       }}
                       onPointerDown={(event) =>

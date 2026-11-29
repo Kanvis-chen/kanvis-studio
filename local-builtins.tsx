@@ -451,15 +451,15 @@ const BuiltInCatalogComponent = (rawProps: Record<string, unknown>) => {
                 <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", fontSize: 28, fontWeight: 820 }}>{props.value}</div>
               </div>
             ) : spec.id === "StatGrid" ? (
-              <div style={{ flex: 1, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              <div style={{ flex: 1, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
                 {[props.value, ...items].slice(0, 4).map((item, index) => (
-                  <div key={`${item}-${index}`} style={{ padding: "14px 16px", borderRadius: 16, background: rgba(index % 2 ? secondary : accent, 0.11), border: `1px solid ${rgba(index % 2 ? secondary : accent, 0.24)}`, fontSize: 18, fontWeight: 720 }}>{item}</div>
+                  <div key={`${item}-${index}`} style={{ padding: "14px 18px", borderRadius: 14, background: rgba(index % 2 ? secondary : accent, 0.14), border: `1px solid ${rgba(index % 2 ? secondary : accent, 0.34)}`, fontSize: 19, fontWeight: 740, color: "#ffffff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{item}</div>
                 ))}
               </div>
             ) : (
               <div style={{ fontSize: spec.id === "CounterTicker" ? 76 : 92, fontWeight: 850, letterSpacing: -5, color: "#fff", textShadow: `0 0 38px ${rgba(accent, 0.38)}` }}>{props.value}</div>
             )}
-            {!["MetricBar", "SegmentedMeter", "DualMetricBar", "FlipCounter", "WaveformMetric", "LiquidGauge", "RadialTicks", "PulseMetric"].includes(spec.id) ? (
+            {!["MetricBar", "SegmentedMeter", "DualMetricBar", "FlipCounter", "WaveformMetric", "LiquidGauge", "RadialTicks", "PulseMetric", "StatGrid"].includes(spec.id) ? (
               <div style={{ ...mutedStyle, paddingBottom: 12 }}>{props.subtitle}</div>
             ) : null}
           </div>
