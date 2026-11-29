@@ -127,6 +127,7 @@ export const TemplateCenterPanel: React.FC<{
   const [tierFilter, setTierFilter] = useState<"all" | "free" | "pro">("all");
   const [kw, setKw] = useState("");
   const [previewTpl, setPreviewTpl] = useState<CloudTemplateItem | null>(FALLBACK_TEMPLATES[0]);
+  const [unlockPromptTpl, setUnlockPromptTpl] = useState<CloudTemplateItem | null>(null);
 
   const syncTemplates = () => {
     setSyncLabel("正在同步官网模板...");
@@ -164,7 +165,8 @@ export const TemplateCenterPanel: React.FC<{
 
   const handleUse = (tpl: CloudTemplateItem) => {
     if (tpl.tier === "pro" && !isProEdition) {
-      window.open("https://kanvis-chen.github.io/kanvis-site/#service/tier999", "_blank", "noopener,noreferrer");
+      setUnlockPromptTpl(tpl);
+      window.open("https://kanvis-chen.github.io/kanvis-site/#detail/002", "_blank", "noopener,noreferrer");
       return;
     }
     onApplyTemplate(tpl);
@@ -590,6 +592,80 @@ export const TemplateCenterPanel: React.FC<{
           ) : null}
         </div>
       </div>
+
+      {unlockPromptTpl ? (
+        <div
+          onClick={() => setUnlockPromptTpl(null)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 950,
+            background: "rgba(2, 6, 23, 0.78)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 16,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: "100%",
+              maxWidth: 440,
+              background: "#111827",
+              border: "1px solid rgba(251, 191, 36, 0.45)",
+              borderRadius: 16,
+              padding: 22,
+              boxShadow: "0 24px 60px rgba(0,0,0,0.65)",
+            }}
+          >
+            <div style={{ fontSize: 12, fontWeight: 800, color: "#fcd34d", marginBottom: 6 }}>
+              👑 会员专属商业模板
+            </div>
+            <h4 style={{ fontSize: 18, fontWeight: 850, color: "#fff", marginBottom: 8 }}>
+              「{unlockPromptTpl.title}」需商业版解锁
+            </h4>
+            <p style={{ fontSize: 13, color: "#cbd5e1", lineHeight: 1.65, marginBottom: 16 }}>
+              该模板包含 19 张 KANVIS 商业精调卡（{unlockPromptTpl.presetComponents.join("、")}），当前为开源体验版。点击下方按钮前往官网查看完整效果与双版本对比：
+            </p>
+            <div style={{ display: "flex", gap: 10 }}>
+              <a
+                href="https://kanvis-chen.github.io/kanvis-site/#detail/002"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  flex: 1,
+                  textAlign: "center",
+                  padding: "10px 14px",
+                  borderRadius: 10,
+                  background: "linear-gradient(90deg, #f59e0b, #eab308)",
+                  color: "#0f172a",
+                  fontSize: 13.5,
+                  fontWeight: 800,
+                  textDecoration: "none",
+                }}
+              >
+                前往官网解锁完整版 →
+              </a>
+              <button
+                onClick={() => setUnlockPromptTpl(null)}
+                style={{
+                  padding: "10px 14px",
+                  borderRadius: 10,
+                  border: "1px solid #334155",
+                  background: "#0b1120",
+                  color: "#cbd5e1",
+                  fontSize: 13,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                先体验免费模板
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 };

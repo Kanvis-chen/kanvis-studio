@@ -496,14 +496,15 @@ const App = () => {
         position: { x: flankX, y: flankY, scale: 0.88 },
       };
     });
-    commitInstances((prev) => [...prev, ...created]);
+    commitInstances(created);
     if (created[0]) {
       selectOnlyInstance(created[0].id);
-      setCurrentFrame(created[0].startFrame);
-      playerRef.current?.seekTo(created[0].startFrame);
+      const previewAt = Math.min(total - 1, created[0].startFrame + 24);
+      setCurrentFrame(previewAt);
+      playerRef.current?.seekTo(previewAt);
     }
     setTemplateCenterOpen(false);
-    setNotice({ tone: "ok", text: `已套用模板「${tpl.title}」（新增 ${created.length} 个可编辑动效层到时间轴）` });
+    setNotice({ tone: "ok", text: `已切换为模板「${tpl.title}」（共 ${created.length} 个可编辑动效层，可 Ctrl+Z 撤销）` });
   };
   const [rendering, setRendering] = useState(false);
   const [renderProgress, setRenderProgress] =
