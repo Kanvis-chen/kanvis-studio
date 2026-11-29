@@ -331,14 +331,16 @@ const buildDemoInstances = (
     dur: number;
     x: number;
     y: number;
+    scale: number;
     props: Record<string, unknown>;
   }> = [
     {
       id: "DeltaBadge",
       from: 0,
       dur: at(4.5),
-      x: 110,
-      y: 90,
+      x: 70,
+      y: 120,
+      scale: 0.9,
       props: {
         title: "KANVIS V3 演示",
         value: "69 动效",
@@ -349,8 +351,9 @@ const buildDemoInstances = (
       id: "MetricFocus",
       from: at(4.0),
       dur: at(5.0),
-      x: 140,
-      y: 240,
+      x: 70,
+      y: 220,
+      scale: 0.9,
       props: {
         title: "剪辑提效",
         value: "9.6×",
@@ -361,8 +364,9 @@ const buildDemoInstances = (
       id: "CompareSplit",
       from: at(9.0),
       dur: at(5.5),
-      x: 240,
-      y: 220,
+      x: 70,
+      y: 190,
+      scale: 0.85,
       props: {
         title: "工作流对比",
         item1: "手写关键帧",
@@ -374,8 +378,9 @@ const buildDemoInstances = (
       id: "LineTrend",
       from: at(14.5),
       dur: at(5.5),
-      x: 220,
-      y: 240,
+      x: 1180,
+      y: 200,
+      scale: 0.88,
       props: {
         title: "完播率提升",
         value: "+240%",
@@ -386,8 +391,9 @@ const buildDemoInstances = (
       id: "StatGrid",
       from: at(20.0),
       dur: Math.max(3, total - at(20.0)),
-      x: 220,
-      y: 210,
+      x: 1180,
+      y: 180,
+      scale: 0.85,
       props: {
         title: "内置能力",
         value: "69 种",
@@ -403,7 +409,7 @@ const buildDemoInstances = (
     if (!def) continue;
     result.push({
       ...createInstance(def, spec.from, total, { durationInFrames: spec.dur }),
-      position: { x: spec.x, y: spec.y, scale: 1 },
+      position: { x: spec.x, y: spec.y, scale: spec.scale },
       props: {
         ...defaultsFromDefinition(def),
         ...spec.props,
