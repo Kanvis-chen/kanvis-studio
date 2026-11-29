@@ -54,7 +54,7 @@ const FALLBACK_TEMPLATES: CloudTemplateItem[] = [
     id: "tpl-talk-beam",
     title: "48 层代码光束口播模板",
     category: "口播",
-    orientation": "横版",
+    orientation: "横版",
     tier: "pro",
     badge: "会员专属",
     desc: "商业精调版横屏口播包装：章节进度条、金句药丸高光、证据数字卡与结尾定格 CTA。",
