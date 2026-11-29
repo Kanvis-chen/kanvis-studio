@@ -341,7 +341,7 @@ const buildDemoInstances = (
       y: 90,
       props: {
         title: "KANVIS V3 演示",
-        value: "69+ 动效",
+        value: "69 动效",
         subtitle: "开箱即用 · 拖拽编辑",
       },
     },
