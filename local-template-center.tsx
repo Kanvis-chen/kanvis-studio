@@ -11,6 +11,7 @@ export type CloudTemplateItem = {
   cover: string;
   video: string;
   presetComponents: string[];
+  componentLabels?: string[];
   presetProps?: Record<string, Record<string, unknown>>;
 };
 
@@ -23,9 +24,10 @@ const FALLBACK_TEMPLATES: CloudTemplateItem[] = [
     tier: "free",
     badge: "免费体验",
     desc: "专为数字人/真人口播设计：HUD 刻度环 + 翻牌数字 + 左右对比卡，避开人脸左右两侧排布。",
-    cover: "https://kanvis-chen.github.io/kanvis-site/assets/ui_studio.png",
+    cover: "https://kanvis-chen.github.io/kanvis-site/assets/tpl_timeline.jpg",
     video: "https://kanvis-chen.github.io/kanvis-site/assets/demo_001_kanvis_studio.mp4",
     presetComponents: ["CompareSplit", "FlipCounter", "RadialTicks"],
+    componentLabels: ["左右对比卡", "机械翻牌数字", "HUD 刻度环"],
     presetProps: {
       CompareSplit: { title: "口播效率对比", item1: "手动剪辑 3 小时", item2: "AI 工作流 10 分钟", value: "18×", accentColor: "#38bdf8" },
       FlipCounter: { title: "单期节省时间", value: "170", subtitle: "分钟 / 每条视频", accentColor: "#2fd6a3" },
@@ -40,9 +42,10 @@ const FALLBACK_TEMPLATES: CloudTemplateItem[] = [
     tier: "free",
     badge: "免费体验",
     desc: "适合 AI 工具演示与功能发布拆解：核心数字卡 + 折线增长趋势 + 2×2 指标矩阵。",
-    cover: "https://kanvis-chen.github.io/kanvis-site/assets/cover_002_motion_studio.png",
+    cover: "https://kanvis-chen.github.io/kanvis-site/assets/tpl_promo.jpg",
     video: "https://kanvis-chen.github.io/kanvis-site/assets/demo_002_motion_v3.mp4",
     presetComponents: ["MetricFocus", "LineTrend", "StatGrid"],
+    componentLabels: ["核心数字聚焦", "折线增长趋势", "2×2 指标矩阵"],
     presetProps: {
       MetricFocus: { title: "全新 V3 引擎", value: "9.6×", subtitle: "本地极速渲染导出", accentColor: "#a78bfa" },
       LineTrend: { title: "账号涨粉趋势", value: "+240%", subtitle: "LAST 30 DAYS", accentColor: "#a78bfa" },
@@ -57,9 +60,10 @@ const FALLBACK_TEMPLATES: CloudTemplateItem[] = [
     tier: "free",
     badge: "免费体验",
     desc: "干货拆解与课程讲解专用：动态柱状图 + 环形进度 + 涨跌标签，一键铺入时间轴。",
-    cover: "https://kanvis-chen.github.io/kanvis-site/assets/cover_002_motion_studio.png",
+    cover: "https://kanvis-chen.github.io/kanvis-site/assets/tpl_matrix.jpg",
     video: "https://kanvis-chen.github.io/kanvis-site/assets/demo_002_motion_v3.mp4",
     presetComponents: ["BarChart", "ProgressRing", "DeltaBadge"],
+    componentLabels: ["动态柱状图", "环形进度条", "涨跌标签卡"],
     presetProps: {
       BarChart: { title: "内容数据对比", item1: "完播率", item2: "互动率", item3: "转化率", accentColor: "#f59e0b" },
       ProgressRing: { title: "课程完成度", value: "92%", subtitle: "PHASE 03", accentColor: "#f59e0b" },
@@ -74,9 +78,10 @@ const FALLBACK_TEMPLATES: CloudTemplateItem[] = [
     tier: "pro",
     badge: "会员专属",
     desc: "商业精调版横屏口播包装：章节进度条、金句药丸高光、证据数字卡与结尾定格 CTA。",
-    cover: "https://kanvis-chen.github.io/kanvis-site/assets/cover_001_studio_latest.png",
+    cover: "https://kanvis-chen.github.io/kanvis-site/assets/tpl_beam.jpg",
     video: "https://kanvis-chen.github.io/kanvis-site/assets/demo_001_kanvis_studio.mp4",
     presetComponents: ["KanvisChapterBar", "KanvisPunchPill", "KanvisStatProof", "KanvisEndLockup"],
+    componentLabels: ["章节进度条", "金句药丸", "证据数字卡", "结尾定格"],
   },
   {
     id: "tpl-edu-zhixing",
@@ -89,6 +94,7 @@ const FALLBACK_TEMPLATES: CloudTemplateItem[] = [
     cover: "https://kanvis-chen.github.io/kanvis-site/assets/cover_006_kanvis_video.png",
     video: "https://kanvis-chen.github.io/kanvis-site/assets/demo_002_motion_v3.mp4",
     presetComponents: ["KanvisFocusCam", "KanvisPunchPill", "KanvisStepTimeline"],
+    componentLabels: ["人物聚焦运镜", "金句药丸", "章节大纲线"],
   },
   {
     id: "tpl-talk-contrast",
@@ -98,9 +104,10 @@ const FALLBACK_TEMPLATES: CloudTemplateItem[] = [
     tier: "pro",
     badge: "会员专属",
     desc: "针对干货口播与商业拆解账号：VS 对比卡、排行榜条、折线增长曲线形成完整说服链。",
-    cover: "https://kanvis-chen.github.io/kanvis-site/assets/ui_avatar_mgr.png",
+    cover: "https://kanvis-chen.github.io/kanvis-site/assets/tpl_contrast.jpg",
     video: "https://kanvis-chen.github.io/kanvis-site/assets/demo_001_kanvis_studio.mp4",
     presetComponents: ["KanvisVersusCard", "KanvisRankBars", "KanvisGrowthCurve"],
+    componentLabels: ["VS 对比卡", "排行榜条", "增长曲线"],
   },
   {
     id: "tpl-visual-terminal",
@@ -110,9 +117,10 @@ const FALLBACK_TEMPLATES: CloudTemplateItem[] = [
     tier: "pro",
     badge: "会员专属",
     desc: "面向 AI 编程、Skill 演示与硬核教程：3D 终端逐字打命令 + 界面圈选引线标注 + 打字机大字。",
-    cover: "https://kanvis-chen.github.io/kanvis-site/assets/ui_avatar_mgr.png",
+    cover: "https://kanvis-chen.github.io/kanvis-site/assets/tpl_terminal.jpg",
     video: "https://kanvis-chen.github.io/kanvis-site/assets/demo_002_motion_v3.mp4",
     presetComponents: ["KanvisTerminal3D", "KanvisUICallout", "KanvisTypeShift"],
+    componentLabels: ["3D 终端打字机", "界面引线标注", "打字机大字"],
   },
   {
     id: "tpl-edu-3d",
@@ -125,6 +133,7 @@ const FALLBACK_TEMPLATES: CloudTemplateItem[] = [
     cover: "https://kanvis-chen.github.io/kanvis-site/assets/cover_014_3d_weather.png",
     video: "https://kanvis-chen.github.io/kanvis-site/assets/demo_002_motion_v3.mp4",
     presetComponents: ["KanvisTermCard", "KanvisPinBoard", "KanvisOdometer"],
+    componentLabels: ["术语解释卡", "要点钉板", "滚轮计数器"],
   },
 ];
 
@@ -438,20 +447,19 @@ export const TemplateCenterPanel: React.FC<{
                       </div>
                       <div style={{ fontSize: 12, color: "#94a3b8", lineHeight: 1.55, marginBottom: 8 }}>{tpl.desc}</div>
                       <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
-                        {tpl.presetComponents.map((cid) => (
+                        {(tpl.componentLabels ?? tpl.presetComponents).map((label) => (
                           <span
-                            key={cid}
+                            key={label}
                             style={{
-                              fontSize: 10.5,
-                              padding: "2px 7px",
+                              fontSize: 11,
+                              padding: "2px 8px",
                               borderRadius: 5,
                               background: "#0b1120",
                               border: "1px solid #1e293b",
                               color: "#cbd5e1",
-                              fontFamily: "Consolas, monospace",
                             }}
                           >
-                            {cid}
+                            {label}
                           </span>
                         ))}
                       </div>
