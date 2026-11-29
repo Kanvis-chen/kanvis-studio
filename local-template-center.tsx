@@ -15,28 +15,52 @@ export type CloudTemplateItem = {
 
 const FALLBACK_TEMPLATES: CloudTemplateItem[] = [
   {
-    id: "tpl-talk-beam",
-    title: "48层代码光束口播模板",
+    id: "tpl-talk-hud",
+    title: "口播数据与 HUD 仪表模板",
     category: "口播",
     orientation: "横版",
     tier: "free",
-    badge: "体验",
-    desc: "对齐剪映直觉的横屏口播包装：自动双语字幕、章节进度条、金句药丸与光束节奏点。",
-    cover: "https://kanvis-chen.github.io/kanvis-site/assets/cover_001_studio_latest.png",
+    badge: "免费体验",
+    desc: "专为数字人/真人口播设计：HUD 刻度环 + 翻牌数字 + 左右对比卡，避开人脸左右两侧排布。",
+    cover: "https://kanvis-chen.github.io/kanvis-site/assets/ui_studio.png",
     video: "https://kanvis-chen.github.io/kanvis-site/assets/demo_001_kanvis_studio.mp4",
-    presetComponents: ["KanvisCaptionBar", "KanvisChapterBar", "TitleCard"],
+    presetComponents: ["RadialTicks", "FlipCounter", "CompareSplit"],
   },
   {
     id: "tpl-promo-v3",
-    title: "V3 品牌宣传与功能发布模板",
+    title: "软件发布与产品亮点模板",
     category: "产品宣传",
     orientation: "横版",
     tier: "free",
-    badge: "体验",
-    desc: "适合软件发布、AI 工具演示与产品亮点拆解，含指标增长卡与多屏节奏转场。",
+    badge: "免费体验",
+    desc: "适合 AI 工具演示与功能发布拆解：核心数字卡 + 折线增长趋势 + 2×2 指标矩阵。",
     cover: "https://kanvis-chen.github.io/kanvis-site/assets/cover_002_motion_studio.png",
     video: "https://kanvis-chen.github.io/kanvis-site/assets/demo_002_motion_v3.mp4",
-    presetComponents: ["KanvisMetricCard", "TitleCard", "StatCounter"],
+    presetComponents: ["MetricFocus", "LineTrend", "StatGrid"],
+  },
+  {
+    id: "tpl-data-matrix",
+    title: "多维指标与柱状对比模板",
+    category: "知识讲解",
+    orientation: "横版",
+    tier: "free",
+    badge: "免费体验",
+    desc: "干货拆解与课程讲解专用：动态柱状图 + 环形进度 + 涨跌标签，一键铺入时间轴。",
+    cover: "https://kanvis-chen.github.io/kanvis-site/assets/ui_radar.png",
+    video: "https://kanvis-chen.github.io/kanvis-site/assets/demo_002_motion_v3.mp4",
+    presetComponents: ["BarChart", "ProgressRing", "DeltaBadge"],
+  },
+  {
+    id: "tpl-talk-beam",
+    title: "48 层代码光束口播模板",
+    category: "口播",
+    orientation: "横版",
+    tier: "pro",
+    badge: "会员专属",
+    desc: "商业精调版横屏口播包装：章节进度条、金句药丸高光、证据数字卡与结尾定格 CTA。",
+    cover: "https://kanvis-chen.github.io/kanvis-site/assets/ui_digital_human.png",
+    video: "https://kanvis-chen.github.io/kanvis-site/assets/demo_001_kanvis_studio.mp4",
+    presetComponents: ["KanvisChapterBar", "KanvisPunchPill", "KanvisStatProof", "KanvisEndLockup"],
   },
   {
     id: "tpl-edu-zhixing",
@@ -45,10 +69,10 @@ const FALLBACK_TEMPLATES: CloudTemplateItem[] = [
     orientation: "竖版",
     tier: "pro",
     badge: "会员专属",
-    desc: "9:16 竖屏深度科普成片方案：人物右上角画中画、卡片时空互斥、纯净字幕零遮挡。",
+    desc: "9:16 竖屏深度科普成片方案：人物聚焦运镜、金句药丸、章节大纲时间线零遮挡。",
     cover: "https://kanvis-chen.github.io/kanvis-site/assets/cover_006_kanvis_video.png",
     video: "https://kanvis-chen.github.io/kanvis-site/assets/demo_002_motion_v3.mp4",
-    presetComponents: ["KanvisPortraitFocus", "KanvisQuotePill", "KanvisChapterTimeline"],
+    presetComponents: ["KanvisFocusCam", "KanvisPunchPill", "KanvisStepTimeline"],
   },
   {
     id: "tpl-talk-contrast",
@@ -57,10 +81,10 @@ const FALLBACK_TEMPLATES: CloudTemplateItem[] = [
     orientation: "横版",
     tier: "pro",
     badge: "会员专属",
-    desc: "针对干货口播与商业拆解账号：左右对比卡、排行榜条、指标环注水与结尾定格 CTA。",
-    cover: "https://kanvis-chen.github.io/kanvis-site/assets/cover_K06_ladder_pricing.png",
+    desc: "针对干货口播与商业拆解账号：VS 对比卡、排行榜条、折线增长曲线形成完整说服链。",
+    cover: "https://kanvis-chen.github.io/kanvis-site/assets/ui_matrix_publish.png",
     video: "https://kanvis-chen.github.io/kanvis-site/assets/demo_001_kanvis_studio.mp4",
-    presetComponents: ["KanvisCompareCard", "KanvisRankBars", "KanvisEndCta"],
+    presetComponents: ["KanvisVersusCard", "KanvisRankBars", "KanvisGrowthCurve"],
   },
   {
     id: "tpl-visual-terminal",
@@ -69,10 +93,22 @@ const FALLBACK_TEMPLATES: CloudTemplateItem[] = [
     orientation: "横版",
     tier: "pro",
     badge: "会员专属",
-    desc: "面向 AI 编程、Skill 演示与硬核教程：3D 终端逐字打命令 + 界面圈选引线标注。",
-    cover: "https://kanvis-chen.github.io/kanvis-site/assets/cover_003_drafts.png",
+    desc: "面向 AI 编程、Skill 演示与硬核教程：3D 终端逐字打命令 + 界面圈选引线标注 + 打字机大字。",
+    cover: "https://kanvis-chen.github.io/kanvis-site/assets/ui_avatar_mgr.png",
     video: "https://kanvis-chen.github.io/kanvis-site/assets/demo_002_motion_v3.mp4",
-    presetComponents: ["KanvisTerminal3D", "KanvisUiCallout", "KanvisTypewriter"],
+    presetComponents: ["KanvisTerminal3D", "KanvisUICallout", "KanvisTypeShift"],
+  },
+  {
+    id: "tpl-edu-3d",
+    title: "学科与 3D 课件知识讲解模板",
+    category: "知识讲解",
+    orientation: "竖版",
+    tier: "pro",
+    badge: "会员专属",
+    desc: "结合教师备课、物理/化学 3D 互动演示与术语卡、要点钉板、滚轮计数，批量出片。",
+    cover: "https://kanvis-chen.github.io/kanvis-site/assets/cover_014_3d_weather.png",
+    video: "https://kanvis-chen.github.io/kanvis-site/assets/demo_002_motion_v3.mp4",
+    presetComponents: ["KanvisTermCard", "KanvisPinBoard", "KanvisOdometer"],
   },
 ];
 
@@ -353,51 +389,54 @@ export const TemplateCenterPanel: React.FC<{
                   }}
                 >
                   <div>
-                    <div style={{ position: "relative", aspectRatio: "16/9", background: "#020617", overflow: "hidden" }}>
+                    <div style={{ position: "relative", aspectRatio: "16/9", background: "#060b16", overflow: "hidden", borderBottom: "1px solid #1e293b" }}>
                       <img
                         src={tpl.cover}
                         alt={tpl.title}
                         style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
                       />
-                      <span
-                        style={{
-                          position: "absolute",
-                          top: 8,
-                          left: 8,
-                          padding: "3px 8px",
-                          borderRadius: 6,
-                          fontSize: 11,
-                          fontWeight: 800,
-                          background: locked ? "rgba(245,158,11,0.92)" : "rgba(16,185,129,0.92)",
-                          color: "#0f172a",
-                        }}
-                      >
-                        {locked ? "🔒 会员专属" : "✓ " + tpl.badge}
-                      </span>
-                      <span
-                        style={{
-                          position: "absolute",
-                          top: 8,
-                          right: 8,
-                          padding: "2px 8px",
-                          borderRadius: 6,
-                          fontSize: 11,
-                          fontWeight: 700,
-                          background: "rgba(15,23,42,0.8)",
-                          color: "#e2e8f0",
-                        }}
-                      >
-                        {tpl.orientation}
-                      </span>
                     </div>
                     <div style={{ padding: "12px 14px" }}>
-                      <div style={{ fontSize: 11, color: "#6ee7b7", fontWeight: 700, marginBottom: 4 }}>
-                        {tpl.category}
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, marginBottom: 8 }}>
+                        <span
+                          style={{
+                            padding: "2px 8px",
+                            borderRadius: 6,
+                            fontSize: 11,
+                            fontWeight: 800,
+                            background: locked ? "rgba(245,158,11,0.16)" : "rgba(47,214,163,0.16)",
+                            border: locked ? "1px solid rgba(245,158,11,0.4)" : "1px solid rgba(47,214,163,0.4)",
+                            color: locked ? "#fcd34d" : "#6ee7b7",
+                          }}
+                        >
+                          {locked ? "🔒 会员专属" : "✓ " + tpl.badge}
+                        </span>
+                        <span style={{ fontSize: 11, color: "#94a3b8", fontWeight: 600 }}>
+                          {tpl.category} · {tpl.orientation}
+                        </span>
                       </div>
                       <div style={{ fontSize: 15, fontWeight: 800, color: "#fff", marginBottom: 6 }}>
                         {tpl.title}
                       </div>
-                      <div style={{ fontSize: 12, color: "#94a3b8", lineHeight: 1.55 }}>{tpl.desc}</div>
+                      <div style={{ fontSize: 12, color: "#94a3b8", lineHeight: 1.55, marginBottom: 8 }}>{tpl.desc}</div>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                        {tpl.presetComponents.map((cid) => (
+                          <span
+                            key={cid}
+                            style={{
+                              fontSize: 10.5,
+                              padding: "2px 7px",
+                              borderRadius: 5,
+                              background: "#0b1120",
+                              border: "1px solid #1e293b",
+                              color: "#cbd5e1",
+                              fontFamily: "Consolas, monospace",
+                            }}
+                          >
+                            {cid}
+                          </span>
+                        ))}
+                      </div>
                     </div>
                   </div>
                   <div

@@ -484,22 +484,26 @@ const App = () => {
       .map((id) => definitions.find((d) => d.id === id))
       .filter((d): d is MotionComponentDefinition => Boolean(d));
     const chosen = matched.length > 0 ? matched : definitions.slice(0, 3);
-    const created: MotionInstance[] = chosen.map((def, idx) => ({
-      instanceId: `tpl-${Date.now()}-${idx}`,
-      componentId: def.id,
-      trackId: idx === 0 ? "track-1" : "track-2",
-      from: idx * 30,
-      durationInFrames: def.durationInFrames || 150,
-      position: { ...def.defaultPosition },
-      props: { ...def.defaultProps },
-    }));
-    setInstances((prev) => [...prev, ...created]);
+    const total = Math.max(fps * 8, durationInFrames);
+    const created: MotionInstance[] = chosen.map((def, idx) => {
+      const start = Math.min(total - 3, idx * Math.round(fps * 4));
+      const flankX = idx % 2 === 0 ? 70 : 1240;
+      const flankY = 140 + (idx % 2) * 40;
+      return {
+        ...createInstance(def, start, total, {
+          durationInFrames: Math.min(Math.round(fps * 4.5), Math.max(3, total - start)),
+        }),
+        position: { x: flankX, y: flankY, scale: 0.88 },
+      };
+    });
+    commitInstances((prev) => [...prev, ...created]);
     if (created[0]) {
-      setSelectedInstanceId(created[0].instanceId);
-      setSelectedInstanceIds([created[0].instanceId]);
+      selectOnlyInstance(created[0].id);
+      setCurrentFrame(created[0].startFrame);
+      playerRef.current?.seekTo(created[0].startFrame);
     }
     setTemplateCenterOpen(false);
-    setNotice({ tone: "ok", text: `已套用模板「${tpl.title}」（新增 ${created.length} 个动效层到时间轴）` });
+    setNotice({ tone: "ok", text: `已套用模板「${tpl.title}」（新增 ${created.length} 个可编辑动效层到时间轴）` });
   };
   const [rendering, setRendering] = useState(false);
   const [renderProgress, setRenderProgress] =
@@ -2552,11 +2556,23 @@ const App = () => {
             ⚙️ API 设置
           </button>
           <a
-            className="secondary"
             href="https://kanvis-chen.github.io/kanvis-site/#detail/001"
             target="_blank"
             rel="noopener noreferrer"
-            style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }}
+            style={{
+              textDecoration: "none",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "7px 12px",
+              borderRadius: 10,
+              background: "rgba(245, 158, 11, 0.14)",
+              border: "1px solid rgba(251, 191, 36, 0.45)",
+              color: "#fde68a",
+              fontSize: 13,
+              fontWeight: 700,
+              whiteSpace: "nowrap",
+            }}
             title="查看 19 张商业精调卡与免配置成品包"
           >
             💎 成品库
