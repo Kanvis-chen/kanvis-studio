@@ -492,6 +492,9 @@ const App = () => {
       return {
         ...createInstance(def, start, total, {
           durationInFrames: Math.min(Math.round(fps * 4.5), Math.max(3, total - start)),
+          props: {
+            ...(tpl.presetProps?.[def.id] ?? {}),
+          },
         }),
         position: { x: flankX, y: flankY, scale: 0.88 },
       };

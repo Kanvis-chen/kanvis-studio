@@ -11,6 +11,7 @@ export type CloudTemplateItem = {
   cover: string;
   video: string;
   presetComponents: string[];
+  presetProps?: Record<string, Record<string, unknown>>;
 };
 
 const FALLBACK_TEMPLATES: CloudTemplateItem[] = [
@@ -24,7 +25,12 @@ const FALLBACK_TEMPLATES: CloudTemplateItem[] = [
     desc: "专为数字人/真人口播设计：HUD 刻度环 + 翻牌数字 + 左右对比卡，避开人脸左右两侧排布。",
     cover: "https://kanvis-chen.github.io/kanvis-site/assets/ui_studio.png",
     video: "https://kanvis-chen.github.io/kanvis-site/assets/demo_001_kanvis_studio.mp4",
-    presetComponents: ["RadialTicks", "FlipCounter", "CompareSplit"],
+    presetComponents: ["CompareSplit", "FlipCounter", "RadialTicks"],
+    presetProps: {
+      CompareSplit: { title: "口播效率对比", item1: "手动剪辑 3 小时", item2: "AI 工作流 10 分钟", value: "18×", accentColor: "#38bdf8" },
+      FlipCounter: { title: "单期节省时间", value: "170", subtitle: "分钟 / 每条视频", accentColor: "#2fd6a3" },
+      RadialTicks: { title: "完播率提升", value: "89%", subtitle: "RETENTION", accentColor: "#38bdf8" },
+    },
   },
   {
     id: "tpl-promo-v3",
@@ -37,6 +43,11 @@ const FALLBACK_TEMPLATES: CloudTemplateItem[] = [
     cover: "https://kanvis-chen.github.io/kanvis-site/assets/cover_002_motion_studio.png",
     video: "https://kanvis-chen.github.io/kanvis-site/assets/demo_002_motion_v3.mp4",
     presetComponents: ["MetricFocus", "LineTrend", "StatGrid"],
+    presetProps: {
+      MetricFocus: { title: "全新 V3 引擎", value: "9.6×", subtitle: "本地极速渲染导出", accentColor: "#a78bfa" },
+      LineTrend: { title: "账号涨粉趋势", value: "+240%", subtitle: "LAST 30 DAYS", accentColor: "#a78bfa" },
+      StatGrid: { title: "核心亮点", value: "69 种动效", item1: "SRT 自动铺卡", item2: "透明 MOV 导出", item3: "自定义代码" },
+    },
   },
   {
     id: "tpl-data-matrix",
@@ -49,6 +60,11 @@ const FALLBACK_TEMPLATES: CloudTemplateItem[] = [
     cover: "https://kanvis-chen.github.io/kanvis-site/assets/cover_002_motion_studio.png",
     video: "https://kanvis-chen.github.io/kanvis-site/assets/demo_002_motion_v3.mp4",
     presetComponents: ["BarChart", "ProgressRing", "DeltaBadge"],
+    presetProps: {
+      BarChart: { title: "内容数据对比", item1: "完播率", item2: "互动率", item3: "转化率", accentColor: "#f59e0b" },
+      ProgressRing: { title: "课程完成度", value: "92%", subtitle: "PHASE 03", accentColor: "#f59e0b" },
+      DeltaBadge: { title: "本周新增粉丝", value: "+3,420", subtitle: "环比上周 +42%", accentColor: "#2fd6a3" },
+    },
   },
   {
     id: "tpl-talk-beam",
