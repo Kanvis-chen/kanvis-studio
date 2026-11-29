@@ -836,12 +836,12 @@ const App = () => {
         const isFirstOpen =
           !storedVideoUrl &&
           (!canRestoreDraft || !(draft?.instances?.length));
-        const effectiveDuration = isFirstOpen ? 41 : storedDuration;
+        const effectiveDuration = isFirstOpen ? 116 : storedDuration;
         const effectiveVideoUrl = isFirstOpen
           ? "/assets/demo_v3.mp4"
           : storedVideoUrl;
         const effectiveVideoName = isFirstOpen
-          ? "KANVIS 动效工作台 V3 演示样片.mp4"
+          ? "AI代码可视化剪辑工作台_数字人演示.mp4"
           : storedVideoName;
         if (effectiveVideoName) setVideoName(effectiveVideoName);
         if (effectiveVideoUrl) {
@@ -1250,11 +1250,11 @@ const App = () => {
   const loadDemo = () => {
     let targetFrames = durationInFrames;
     if (!videoUrl) {
-      setVideoName("KANVIS 动效工作台 V3 演示样片.mp4");
+      setVideoName("AI代码可视化剪辑工作台_数字人演示.mp4");
       setVideoUrl(`/assets/demo_v3.mp4?t=${Date.now()}`);
-      setVideoDuration(41);
+      setVideoDuration(116);
       setSourceIncludesVideo(false);
-      targetFrames = 41 * fps;
+      targetFrames = 116 * fps;
     }
     const demo = buildDemoInstances(
       definitionMap,
