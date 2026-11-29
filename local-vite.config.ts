@@ -618,6 +618,15 @@ const localApi = (): Plugin => ({
           return;
         }
 
+        if (url.pathname.startsWith("/assets/")) {
+          const name = basename(decodeURIComponent(url.pathname));
+          const assetPath = join(rootDir, "assets", name);
+          if (existsSync(assetPath)) {
+            serveFile(req, res, assetPath);
+            return;
+          }
+        }
+
         if (url.pathname.startsWith("/api/media/")) {
           const name = basename(decodeURIComponent(url.pathname));
           const decodedPath = join(mediaDir, name);

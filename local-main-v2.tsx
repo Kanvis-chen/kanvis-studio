@@ -248,6 +248,171 @@ const StudioPreviewComposition = ({
   );
 };
 
+const buildDemoInstances = (
+  defMap: Map<string, MotionComponentDefinition>,
+  totalFrames: number,
+  fpsValue: number,
+  proEdition: boolean,
+): MotionInstance[] => {
+  const total = Math.max(fpsValue * 8, totalFrames);
+  const at = (seconds: number) => Math.round(seconds * fpsValue);
+  const proIds = [
+    "KanvisChapterBar",
+    "KanvisPunchPill",
+    "KanvisStatProof",
+    "KanvisGrowthCurve",
+    "KanvisEndLockup",
+  ];
+  if (proEdition && proIds.every((id) => defMap.has(id))) {
+    return [
+      {
+        ...createInstance(defMap.get("KanvisChapterBar")!, 0, total, {
+          durationInFrames: total,
+        }),
+        position: { x: 180, y: 60, scale: 1 },
+        props: {
+          ...defaultsFromDefinition(defMap.get("KanvisChapterBar")!),
+          title: "KANVIS 演示章节",
+          chapterIndex: 1,
+          chapterTotal: 3,
+          progress: 0.42,
+        },
+      },
+      {
+        ...createInstance(defMap.get("KanvisPunchPill")!, at(1.2), total, {
+          durationInFrames: at(4.5),
+        }),
+        position: { x: 370, y: 430, scale: 1 },
+        props: {
+          ...defaultsFromDefinition(defMap.get("KanvisPunchPill")!),
+          title: "动效提前做好，AI 只挑卡",
+        },
+      },
+      {
+        ...createInstance(defMap.get("KanvisStatProof")!, at(5.5), total, {
+          durationInFrames: at(4.5),
+        }),
+        position: { x: 650, y: 360, scale: 1 },
+        props: {
+          ...defaultsFromDefinition(defMap.get("KanvisStatProof")!),
+          title: "导出效率",
+          value: "9.6×",
+          subtitle: "对比逐帧改代码的工作流",
+        },
+      },
+      {
+        ...createInstance(defMap.get("KanvisGrowthCurve")!, at(10.5), total, {
+          durationInFrames: at(4.5),
+        }),
+        position: { x: 620, y: 340, scale: 1 },
+        props: {
+          ...defaultsFromDefinition(defMap.get("KanvisGrowthCurve")!),
+          title: "更新频率",
+          value: "+240%",
+        },
+      },
+      {
+        ...createInstance(defMap.get("KanvisEndLockup")!, at(15.5), total, {
+          durationInFrames: Math.max(3, total - at(15.5)),
+        }),
+        position: { x: 420, y: 320, scale: 1 },
+        props: {
+          ...defaultsFromDefinition(defMap.get("KanvisEndLockup")!),
+          title: "KANVIS",
+          subtitle: "拖动任何卡片，五秒见效",
+        },
+      },
+    ];
+  }
+
+  const ossSpecs: Array<{
+    id: string;
+    from: number;
+    dur: number;
+    x: number;
+    y: number;
+    props: Record<string, unknown>;
+  }> = [
+    {
+      id: "DeltaBadge",
+      from: 0,
+      dur: at(4.5),
+      x: 110,
+      y: 90,
+      props: {
+        title: "KANVIS V3 演示",
+        value: "69+ 动效",
+        subtitle: "开箱即用 · 拖拽编辑",
+      },
+    },
+    {
+      id: "MetricFocus",
+      from: at(4.0),
+      dur: at(5.0),
+      x: 140,
+      y: 240,
+      props: {
+        title: "剪辑提效",
+        value: "9.6×",
+        subtitle: "所见即所得 · 本地极速渲染",
+      },
+    },
+    {
+      id: "CompareSplit",
+      from: at(9.0),
+      dur: at(5.5),
+      x: 240,
+      y: 220,
+      props: {
+        title: "工作流对比",
+        item1: "手写关键帧",
+        item2: "AI 挑选动效卡",
+        value: "10×",
+      },
+    },
+    {
+      id: "LineTrend",
+      from: at(14.5),
+      dur: at(5.5),
+      x: 220,
+      y: 240,
+      props: {
+        title: "完播率提升",
+        value: "+240%",
+        subtitle: "RETENTION BOOST",
+      },
+    },
+    {
+      id: "StatGrid",
+      from: at(20.0),
+      dur: Math.max(3, total - at(20.0)),
+      x: 220,
+      y: 210,
+      props: {
+        title: "内置能力",
+        value: "69 种",
+        item1: "Remotion 引擎",
+        item2: "30/60fps 导出",
+        item3: "自定义代码",
+      },
+    },
+  ];
+  const result: MotionInstance[] = [];
+  for (const spec of ossSpecs) {
+    const def = defMap.get(spec.id);
+    if (!def) continue;
+    result.push({
+      ...createInstance(def, spec.from, total, { durationInFrames: spec.dur }),
+      position: { x: spec.x, y: spec.y, scale: 1 },
+      props: {
+        ...defaultsFromDefinition(def),
+        ...spec.props,
+      },
+    });
+  }
+  return result;
+};
+
 const App = () => {
   const playerRef = useRef<PlayerRef>(null);
   const videoInput = useRef<HTMLInputElement>(null);
@@ -510,6 +675,7 @@ const App = () => {
         totalFrames: number;
         restoredInstances?: MotionInstance[];
         restoredFrame?: number;
+        autoLoadDemo?: boolean;
       },
     ) => {
       const loadedFps = getNumberExport(
@@ -581,7 +747,16 @@ const App = () => {
         ];
       });
       const nextInstances =
-        hasRestoredInstances ? restoredInstances : presetInstances;
+        options.autoLoadDemo
+          ? buildDemoInstances(
+              new Map(nextDefinitions.map((d) => [d.id, d])),
+              totalFrames,
+              loadedFps,
+              isProEdition,
+            )
+          : hasRestoredInstances
+            ? restoredInstances
+            : presetInstances;
       if (
         !hasRestoredInstances &&
         nextInstances.length === 0 &&
@@ -622,6 +797,7 @@ const App = () => {
         totalFrames: number;
         restoredInstances?: MotionInstance[];
         restoredFrame?: number;
+        autoLoadDemo?: boolean;
       },
     ) => {
       const loaded = (await import(/* @vite-ignore */ url)) as MotionModule;
@@ -657,11 +833,23 @@ const App = () => {
         const storedVideoUrl = canRestoreDraft
           ? draft?.videoUrl
           : state.videoUrl;
-        if (storedVideoName) setVideoName(storedVideoName);
-        if (storedVideoUrl) {
-          setVideoUrl(`${String(storedVideoUrl).split("?")[0]}?t=${Date.now()}`);
+        const isFirstOpen =
+          !storedVideoUrl &&
+          (!canRestoreDraft || !(draft?.instances?.length));
+        const effectiveDuration = isFirstOpen ? 41 : storedDuration;
+        const effectiveVideoUrl = isFirstOpen
+          ? "/assets/demo_v3.mp4"
+          : storedVideoUrl;
+        const effectiveVideoName = isFirstOpen
+          ? "KANVIS 动效工作台 V3 演示样片.mp4"
+          : storedVideoName;
+        if (effectiveVideoName) setVideoName(effectiveVideoName);
+        if (effectiveVideoUrl) {
+          setVideoUrl(
+            `${String(effectiveVideoUrl).split("?")[0]}?t=${Date.now()}`,
+          );
         }
-        setVideoDuration(storedDuration);
+        setVideoDuration(effectiveDuration);
         setComponentHistory(history.history ?? []);
         setProjects(state.projectHistory ?? []);
         setActiveProjectId(state.activeProjectId ?? "");
@@ -679,17 +867,24 @@ const App = () => {
         }
         setActiveComponentId(state.activeComponentId ?? "");
         await loadModuleUrl(component.moduleUrl, {
-          sourceIncludesVideo: Boolean(
-            (canRestoreDraft
-              ? draft?.sourceIncludesVideo
-              : state.sourceIncludesVideo) ?? component.sourceIncludesVideo,
-          ),
+          sourceIncludesVideo: isFirstOpen
+            ? false
+            : Boolean(
+                (canRestoreDraft
+                  ? draft?.sourceIncludesVideo
+                  : state.sourceIncludesVideo) ?? component.sourceIncludesVideo,
+              ),
           componentName:
             (canRestoreDraft ? draft?.componentName : state.componentName) ??
             "本地示例动效",
-          totalFrames: Math.round(storedDuration * 30),
+          totalFrames: Math.round(effectiveDuration * 30),
           restoredInstances: canRestoreDraft ? draft?.instances : undefined,
-          restoredFrame: canRestoreDraft ? draft?.currentFrame : undefined,
+          restoredFrame: isFirstOpen
+            ? 45
+            : canRestoreDraft
+              ? draft?.currentFrame
+              : undefined,
+          autoLoadDemo: isFirstOpen,
         });
         workspaceReadyRef.current = true;
         setDraftStatus("saved");
@@ -1053,80 +1248,26 @@ const App = () => {
 
   /* ---- 演示编排 ---- */
   const loadDemo = () => {
-    const fxIds = [
-      "KanvisChapterBar",
-      "KanvisPunchPill",
-      "KanvisStatProof",
-      "KanvisGrowthCurve",
-      "KanvisEndLockup",
-    ];
-    if (!fxIds.every((id) => definitionMap.has(id))) {
-      setNotice({ tone: "error", text: "演示编排依赖 KANVIS 精调卡，当前清单缺失。" });
+    let targetFrames = durationInFrames;
+    if (!videoUrl) {
+      setVideoName("KANVIS 动效工作台 V3 演示样片.mp4");
+      setVideoUrl(`/assets/demo_v3.mp4?t=${Date.now()}`);
+      setVideoDuration(41);
+      setSourceIncludesVideo(false);
+      targetFrames = 41 * fps;
+    }
+    const demo = buildDemoInstances(
+      definitionMap,
+      targetFrames,
+      fps,
+      isProEdition,
+    );
+    if (demo.length === 0) {
+      setNotice({ tone: "error", text: "当前组件清单为空，无法载入演示编排。" });
       return;
     }
-    const total = Math.max(fps * 8, durationInFrames);
-    const at = (seconds: number) => Math.round(seconds * fps);
-    const demo: MotionInstance[] = [
-      {
-        ...createInstance(definitionMap.get("KanvisChapterBar")!, 0, total, {
-          durationInFrames: total,
-        }),
-        position: { x: 180, y: 60, scale: 1 },
-        props: {
-          ...defaultsFromDefinition(definitionMap.get("KanvisChapterBar")!),
-          title: "KANVIS 演示章节",
-          chapterIndex: 1,
-          chapterTotal: 3,
-          progress: 0.42,
-        },
-      },
-      {
-        ...createInstance(definitionMap.get("KanvisPunchPill")!, at(1.2), total, {
-          durationInFrames: at(4.5),
-        }),
-        position: { x: 370, y: 430, scale: 1 },
-        props: {
-          ...defaultsFromDefinition(definitionMap.get("KanvisPunchPill")!),
-          title: "动效提前做好，AI 只挑卡",
-        },
-      },
-      {
-        ...createInstance(definitionMap.get("KanvisStatProof")!, at(5.5), total, {
-          durationInFrames: at(4.5),
-        }),
-        position: { x: 650, y: 360, scale: 1 },
-        props: {
-          ...defaultsFromDefinition(definitionMap.get("KanvisStatProof")!),
-          title: "导出效率",
-          value: "9.6×",
-          subtitle: "对比逐帧改代码的工作流",
-        },
-      },
-      {
-        ...createInstance(definitionMap.get("KanvisGrowthCurve")!, at(10.5), total, {
-          durationInFrames: at(4.5),
-        }),
-        position: { x: 620, y: 340, scale: 1 },
-        props: {
-          ...defaultsFromDefinition(definitionMap.get("KanvisGrowthCurve")!),
-          title: "更新频率",
-          value: "+240%",
-        },
-      },
-      {
-        ...createInstance(definitionMap.get("KanvisEndLockup")!, at(15.5), total, {
-          durationInFrames: Math.max(3, total - at(15.5)),
-        }),
-        position: { x: 420, y: 320, scale: 1 },
-        props: {
-          ...defaultsFromDefinition(definitionMap.get("KanvisEndLockup")!),
-          title: "KANVIS",
-          subtitle: "拖动任何卡片，五秒见效",
-        },
-      },
-    ];
     commitInstances(demo);
-    selectOnlyInstance(demo[1].id);
+    selectOnlyInstance((demo[1] ?? demo[0]).id);
     setNotice({ tone: "ok", text: "已载入 KANVIS 演示编排（可撤销）。" });
   };
 
