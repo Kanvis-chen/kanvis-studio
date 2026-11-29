@@ -1,29 +1,35 @@
-# KANVIS 动效工作台 · V3（开源版）
+# KANVIS 动效工作台
 
 > **对齐剪映直觉的本地 AI 动效剪辑工作台（React + Remotion）**  
-> 本仓库为开源社区版：包含完整多轨时间轴编辑器、69 种内置基础动效模板、SRT 字幕驱动铺卡、编排体检与透明 MOV/WebM 导出协议。
-
-🌐 **官方网站与实拍演示视频**：[https://kanvis-chen.github.io/kanvis-site/#detail/001](https://kanvis-chen.github.io/kanvis-site/#detail/001)  
-🎬 **V3 宣传实拍演示（1080p60）**：[点击前往官网观看实拍成片](https://kanvis-chen.github.io/kanvis-site/#detail/001)
+> 集成了多轨时间轴编排、69 种内置基础动效模板、云端模板中心、SRT 字幕驱动铺卡、编排体检与透明 MOV/WebM 导出。
 
 ---
 
-## 开源版 vs ¥999 商业成品版对比
+## 🎬 效果演示视频
 
-| 能力项 | GitHub 开源版（本仓库） | ¥999 深度 AI 实战圈成品版 |
-| :--- | :--- | :--- |
-| **运行与安装** | 需自行安装 Node.js 20+ 与 `npm install` | **Win / Mac 免环境一键启动整合包**（解压双击即用） |
-| **动效组件库** | **69 种内置基础模板** + 样板示例工程 | **+ 19 张 KANVIS 商业精调动效卡**（人物聚焦运镜 / 3D 终端 / 指标环等） |
-| **导出能力** | 合成 MP4 / 透明 ProRes MOV / WebM | 全套透明层商业预设 + 48 层光束包装模板 |
-| **AI 自动化** | 开放 TSX 协议（`remotion-motion-studio.protocol.md`） | **+ 配套全自动出片 Skill 与实战工程预设** |
-| **服务支持** | 社区交流互助 | **知识星球专属提问答疑 + 后续新卡持续更新** |
+<video src="https://github.com/Kanvis-chen/kanvis-studio/raw/main/assets/demo_v3.mp4" controls width="100%"></video>
 
-👉 **懒得配环境、想直接拿走 19 张商业精调卡 + 14+ 全站 AI 工具？**  
-前往官网了解详情：[https://kanvis-chen.github.io/kanvis-site/#service/tier999](https://kanvis-chen.github.io/kanvis-site/#service/tier999)
+（如果当前浏览器未自动加载播放器，可直接点击观看：[demo_v3.mp4](https://github.com/Kanvis-chen/kanvis-studio/raw/main/assets/demo_v3.mp4)）
 
 ---
 
-## 快速启动（Windows / macOS）
+## 🖥️ 工作台界面（当前版本实拍）
+
+![KANVIS 动效工作台当前界面](./assets/ui_studio_v4.png)
+
+---
+
+## ✨ 核心功能
+
+- **多轨时间轴编辑器**：拖动、裁剪、吸附、多选对齐、撤销/重做与全套剪辑快捷键
+- **🎬 云端模板中心**：按「口播 / 知识讲解 / 视觉创意 / 产品宣传」及「横版 / 竖版」筛选，支持悬浮视频预览与一键套用体验模板
+- **69 种内置基础动效 + 开放式 TSX 协议**：遵循 `remotion-motion-studio.protocol.md`，可用 AI 自动生成动效包直接导入
+- **SRT 字幕一键铺卡 & 编排体检**：自动根据字幕时间轴铺设动效，并在导出前检查时间越界、快闪卡与叠卡冲突
+- **多格式无损导出**：支持合成 MP4、透明背景 MOV（ProRes 4444）与透明 WebM，可直接拖入剪映叠在原片上
+
+---
+
+## 🚀 快速启动（Windows / macOS）
 
 1. 安装 **Node.js 20+**
 2. 安装依赖并启动工作台：
@@ -31,19 +37,19 @@
    npm install
    npm run start
    ```
-3. 浏览器打开 `http://127.0.0.1:41735`，点击顶栏 **「🎬 示例」** 查看演示编排。
+3. 浏览器打开 `http://127.0.0.1:41735`，点击顶栏 **「🎬 模板中心」** 或 **「🎬 示例」** 即可体验。
 
 ---
 
 ## ⚙️ AI 接口与 API Key 配置
 
 工作台右上角内置 **「⚙️ API 设置」**，支持任意 OpenAI / Anthropic 兼容接口（配置仅保存在本机浏览器，不上传服务器）。  
-- 若暂无海外官方 API Key，可使用站长自测支持国内直连的兼容中转接口（按量计费，支持 Claude / GPT / Gemini）：  
+- 若暂无海外官方 API Key，可使用支持国内直连的兼容中转接口（按量计费，支持 Claude / GPT / Gemini）：  
   👉 [https://maxapi.vip/register?aff=JnG8](https://maxapi.vip/register?aff=JnG8)
 
 ---
 
-## 交流与联系
+## 🔗 相关入口
 
-- **官网主页**：[https://kanvis-chen.github.io/kanvis-site/](https://kanvis-chen.github.io/kanvis-site/)
-- **Kanvis AI 交流群 / 商务合作**：微信 `CXYX011`
+- **官方网站（更多工具演示与完整模板库）**：[https://kanvis-chen.github.io/kanvis-site/](https://kanvis-chen.github.io/kanvis-site/)
+- **交流与合作**：微信 `CXYX011`
