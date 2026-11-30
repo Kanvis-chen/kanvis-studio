@@ -451,6 +451,7 @@ const App = () => {
   const [videoDuration, setVideoDuration] = useState(6);
   const [notice, setNotice] = useState<Notice>(null);
   const [templateCenterOpen, setTemplateCenterOpen] = useState(false);
+  const [aiDemoStatus, setAiDemoStatus] = useState<string>("");
   const isProEdition = useMemo(
     () => !FX_DEFINITIONS[0]?.name?.startsWith("🔒"),
     [],
@@ -1284,6 +1285,88 @@ const App = () => {
     commitInstances(demo);
     selectOnlyInstance((demo[1] ?? demo[0]).id);
     setNotice({ tone: "ok", text: "已载入 KANVIS 演示编排（可撤销）。" });
+  };
+
+  const runAiAutoEditDemo = () => {
+    if (aiDemoStatus) return;
+    let targetFrames = durationInFrames;
+    if (!videoUrl) {
+      setVideoName("AI代码可视化剪辑工作台_数字人演示.mp4");
+      setVideoUrl(`/assets/demo_v3.mp4?t=${Date.now()}`);
+      setVideoDuration(116);
+      setSourceIncludesVideo(false);
+      targetFrames = 116 * fps;
+    }
+    const proIds = [
+      "KanvisTextBehind",
+      "KanvisSpatialCam",
+      "KanvisPunchZoom",
+      "KanvisFlip3D",
+      "KanvisStampSlam",
+      "LiquidGlass",
+      "KanvisScreenZoom",
+      "KanvisFlowPath",
+      "KanvisChapterBar",
+      "KanvisRankBars",
+      "KanvisTerminal3D",
+      "KanvisEndLockup",
+    ];
+    const ossIds = [
+      "LiquidGlass",
+      "RadialTicks",
+      "FlipCounter",
+      "CompareSplit",
+      "MetricFocus",
+      "LineTrend",
+      "BarChart",
+      "StatGrid",
+    ];
+    const targetIds = isProEdition ? proIds : ossIds;
+    const total = Math.max(fps * 12, targetFrames);
+    const clips: Array<{ instance: MotionInstance; label: string }> = [];
+    targetIds.forEach((cid, idx) => {
+      const def = definitionMap.get(cid);
+      if (!def) return;
+      const start = Math.min(total - 3, idx * Math.round(fps * 4.5));
+      const flankX = idx % 2 === 0 ? 70 : 1200;
+      const flankY = 140 + (idx % 2) * 30;
+      const pos = cid === "KanvisTextBehind" ? { x: 160, y: 40, scale: 1 } : { x: flankX, y: flankY, scale: 0.85 };
+      clips.push({
+        label: def.name.replace(/^🔒\s*/, ""),
+        instance: {
+          ...createInstance(def, start, total, {
+            durationInFrames: Math.min(Math.round(fps * 4.5), Math.max(3, total - start)),
+          }),
+          position: pos,
+        },
+      });
+    });
+    if (clips.length === 0) return;
+
+    commitInstances([]);
+    let step = 0;
+    setAiDemoStatus(`✨ AI 正在解析口播语义与 7 大类镜头库 (0/${clips.length})...`);
+    const timer = window.setInterval(() => {
+      if (step >= clips.length) {
+        window.clearInterval(timer);
+        setAiDemoStatus("");
+        const first = clips[0].instance;
+        selectOnlyInstance(first.id);
+        setCurrentFrame(24);
+        playerRef.current?.seekTo(24);
+        setNotice({ tone: "ok", text: `✨ AI 已自动铺入 ${clips.length} 条可编辑动效轨（任意点击即可拖动/改字/换色）` });
+        return;
+      }
+      const currentClip = clips[step];
+      const builtSoFar = clips.slice(0, step + 1).map((c) => c.instance);
+      setInstances(builtSoFar);
+      selectOnlyInstance(currentClip.instance.id);
+      const previewAt = Math.min(total - 1, currentClip.instance.startFrame + 24);
+      setCurrentFrame(previewAt);
+      playerRef.current?.seekTo(previewAt);
+      setAiDemoStatus(`✨ AI 自动建轨中：已匹配「${currentClip.label}」(${step + 1}/${clips.length})`);
+      step += 1;
+    }, 320);
   };
 
   /* ---- 全局强调色（批量重着色） ---- */
@@ -2583,6 +2666,20 @@ const App = () => {
           </a>
           <button
             className="secondary"
+            onClick={runAiAutoEditDemo}
+            disabled={!motionModule || Boolean(aiDemoStatus)}
+            style={{
+              background: "rgba(47, 214, 163, 0.14)",
+              borderColor: "rgba(47, 214, 163, 0.45)",
+              color: "#6ee7b7",
+              fontWeight: 700,
+            }}
+            title="可视化演示 AI 自动识别口播并逐轨铺入可编辑动效"
+          >
+            {aiDemoStatus ? "⚡ AI 建轨中..." : "✨ AI 自动建轨"}
+          </button>
+          <button
+            className="secondary"
             onClick={loadDemo}
             disabled={!motionModule}
             title="一键载入演示编排"
@@ -3533,6 +3630,28 @@ const App = () => {
           </div>
         </>
       ) : null}
+      {aiDemoStatus ? (
+        <div
+          style={{
+            position: "fixed",
+            top: 66,
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 850,
+            padding: "8px 18px",
+            borderRadius: 999,
+            background: "rgba(6, 15, 28, 0.92)",
+            border: "1.5px solid #2fd6a3",
+            color: "#6ee7b7",
+            fontSize: 13,
+            fontWeight: 800,
+            boxShadow: "0 12px 32px rgba(0,0,0,0.5)",
+          }}
+        >
+          {aiDemoStatus}
+        </div>
+      ) : null}
+
       {templateCenterOpen ? (
         <TemplateCenterPanel
           isProEdition={isProEdition}
