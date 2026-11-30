@@ -68,6 +68,13 @@ export const FX_DEFINITIONS: MotionComponentDefinition[] = [
   stubDef("KanvisTerminal3D", "3D 终端打字机", "3D 透视浮屏终端，多色逐字打命令（$命令 #注释 ✓成功 ✗失败）", "T3D"),
   stubDef("KanvisRingMetric", "指标环", "圆环进度注水 + 中心数字滚动 + 单位与说明", "RING"),
   stubDef("KanvisOdometer", "翻牌滚轮计数", "每位数字独立滚轮到位（从个位往高位依次定格）", "ODO"),
+  stubDef("KanvisTextBehind", "人物身后大字", "巨型景深标题，形成人在字前、字在身后的立体层次感", "TXT+"),
+  stubDef("KanvisSpatialCam", "无限画布大运镜", "多节点大画布虚拟摄像机平滑推进串联，不清场硬切", "CAM+"),
+  stubDef("KanvisPunchZoom", "急推高亮卡", "镜头急推放大聚焦 + 荧光笔划过关键词", "PUNCH"),
+  stubDef("KanvisFlip3D", "3D 双面翻牌", "卡片绕 Y 轴 180° 翻转，适合旧观念到新结论反转", "3D"),
+  stubDef("KanvisStampSlam", "印章砸下微震", "印章高速砸落目标位 + 伴随镜头高频冲击余震", "SLAM"),
+  stubDef("KanvisScreenZoom", "截图局部框选", "局部推近放大并画出高亮框与标注标签", "ZOOM"),
+  stubDef("KanvisFlowPath", "路径描绘流程图", "SVG 修剪路径绘线 + 流动虚线数据流 + 节点错峰弹入", "FLOW"),
 ];
 
 export const FX_DEFINITION_IDS = new Set(FX_DEFINITIONS.map((def) => def.id));

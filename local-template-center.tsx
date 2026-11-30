@@ -17,6 +17,22 @@ export type CloudTemplateItem = {
 
 const FALLBACK_TEMPLATES: CloudTemplateItem[] = [
   {
+    id: "tpl-flagship-liquid-glass",
+    title: "液态玻璃质感指标模板（旗舰体验）",
+    category: "视觉创意",
+    orientation: "横版",
+    tier: "free",
+    badge: "免费体验",
+    desc: "高饱和透底磨砂 + 镜面高边 + 斜向扫掠高光（Sweep Glint），免费体验商业级视觉质感。",
+    cover: "https://kanvis-chen.github.io/kanvis-site/assets/flagship_liquid_glass.jpg",
+    video: "https://kanvis-chen.github.io/kanvis-site/assets/flagship_liquid_glass.mp4",
+    presetComponents: ["LiquidGlass", "FlipCounter", "RadialTicks"],
+    componentLabels: ["液态玻璃卡", "机械翻牌数字", "HUD 刻度环"],
+    presetProps: {
+      LiquidGlass: { title: "LIQUID GLASS", value: "98.4%", subtitle: "镜面高光 · 折射质感", accentColor: "#2fd6a3" },
+    },
+  },
+  {
     id: "tpl-talk-hud",
     title: "口播数据与 HUD 仪表模板",
     category: "口播",

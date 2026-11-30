@@ -86,6 +86,7 @@ const CATALOG_SPECS: Array<{
       { id: "LiquidGauge", name: "液态仪表", description: "液态填充式完成率仪表", category: "metric", glyph: "≈", defaults: { value: "68%", title: "资源水位", subtitle: "CAPACITY" } },
       { id: "RadialTicks", name: "HUD 刻度环", description: "科技 HUD 刻度与中心读数", category: "metric", glyph: "◎", defaults: { value: "92%", title: "系统置信度", subtitle: "CONFIDENCE" } },
       { id: "PulseMetric", name: "实时脉冲", description: "心电式实时状态脉冲", category: "metric", glyph: "⌁", defaults: { value: "LIVE", title: "服务脉冲", subtitle: "23 MS · HEALTHY" } },
+      { id: "LiquidGlass", name: "液态玻璃卡", description: "高饱和透底磨砂 + 镜面高边 + 斜向扫光", category: "metric", glyph: "✦", defaults: { value: "98.4%", title: "LIQUID GLASS", subtitle: "镜面高光 · 折射质感" } },
     ],
   },
   {
@@ -450,6 +451,17 @@ const BuiltInCatalogComponent = (rawProps: Record<string, unknown>) => {
                 </svg>
                 <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", fontSize: 28, fontWeight: 820 }}>{props.value}</div>
               </div>
+            ) : spec.id === "LiquidGlass" ? (
+              <div style={{ flex: 1, position: "relative", padding: "18px 22px", borderRadius: 20, overflow: "hidden", background: `linear-gradient(135deg, ${rgba("#ffffff", 0.16)}, ${rgba(accent, 0.14)} 55%, ${rgba(secondary, 0.18)})`, border: `1.5px solid ${rgba("#ffffff", 0.36)}`, boxShadow: `inset 0 1px 0 ${rgba("#ffffff", 0.55)}, 0 18px 40px rgba(0,0,0,0.45)`, backdropFilter: "blur(26px) saturate(190%)" }}>
+                <div style={{ position: "absolute", inset: "-40% -20%", width: "42%", transform: `translateX(${interpolate(frame % 75, [0, 74], [-140, 520])}px) rotate(22deg)`, background: "linear-gradient(90deg, transparent, rgba(255,255,255,0.34), transparent)", pointerEvents: "none" }} />
+                <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 16 }}>
+                  <div style={{ fontSize: 64, fontWeight: 880, letterSpacing: -2, color: "#fff", textShadow: `0 4px 28px ${rgba(accent, 0.55)}` }}>{props.value}</div>
+                  <div style={{ textAlign: "right" }}>
+                    <div style={{ fontSize: 13, fontWeight: 800, letterSpacing: 1.5, color: accent }}>LIQUID GLASS</div>
+                    <div style={{ ...mutedStyle, fontSize: 15, marginTop: 4 }}>{props.subtitle}</div>
+                  </div>
+                </div>
+              </div>
             ) : spec.id === "StatGrid" ? (
               <div style={{ flex: 1, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
                 {[props.value, ...items].slice(0, 4).map((item, index) => (
@@ -459,7 +471,7 @@ const BuiltInCatalogComponent = (rawProps: Record<string, unknown>) => {
             ) : (
               <div style={{ fontSize: spec.id === "CounterTicker" ? 76 : 92, fontWeight: 850, letterSpacing: -5, color: "#fff", textShadow: `0 0 38px ${rgba(accent, 0.38)}` }}>{props.value}</div>
             )}
-            {!["MetricBar", "SegmentedMeter", "DualMetricBar", "FlipCounter", "WaveformMetric", "LiquidGauge", "RadialTicks", "PulseMetric", "StatGrid"].includes(spec.id) ? (
+            {!["MetricBar", "SegmentedMeter", "DualMetricBar", "FlipCounter", "WaveformMetric", "LiquidGauge", "RadialTicks", "PulseMetric", "StatGrid", "LiquidGlass"].includes(spec.id) ? (
               <div style={{ ...mutedStyle, paddingBottom: 12 }}>{props.subtitle}</div>
             ) : null}
           </div>
