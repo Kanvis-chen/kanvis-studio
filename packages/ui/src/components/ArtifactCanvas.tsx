@@ -2,7 +2,7 @@ import { Maximize2, Pause, Play, SkipBack, SkipForward, Volume2, VolumeX } from 
 import { useEffect, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { Rnd } from "react-rnd";
 
-import { renderMotionComponentSvg, type Asset, type Caption, type EditableLayer, type EditableLayerPatch, type VisualArtifact } from "@visualhyper/core";
+import { getMotionCatalogItem, renderMotionComponentSvg, type Asset, type Caption, type EditableLayer, type EditableLayerPatch, type VisualArtifact } from "@visualhyper/core";
 
 import { hasTextDraftChanged, isTextEditCancelShortcut, isTextEditSaveShortcut } from "./text-editing";
 import { resolveTrackControls, useEditorStore } from "../store";
@@ -73,7 +73,14 @@ export function ArtifactCanvas({
   // M4 任务 4：hover 预览帧优先于 currentFrame。预览 iframe/video SEEK 到该帧；
   // 播放头位置（currentFrame）不受影响，hover 离开后回到 currentFrame。
   const effectiveFrame = hoverPreviewFrame ?? currentFrame;
-  const activeCaption = canvas ? activeCaptionAtFrame(captions, currentFrame, canvas.fps) : undefined;
+  // SRT 导入提交后的 project 更新可能与外层 artifact 刷新交错。直接订阅项目字幕，
+  // 在父组件传入的快照尚未刷新时仍可立即显示当前字幕；两者一致时优先用显式 prop。
+  const storeCaptions = useEditorStore((store) => store.project.captions);
+  const captionSource = captions.length ? captions : storeCaptions;
+  const captionTimeMs = canvas ? effectiveFrame / canvas.fps * 1_000 : -1;
+  const activeCaption = canvas
+    ? captionSource.find((caption) => captionTimeMs >= Number(caption.startMs) && captionTimeMs < Number(caption.endMs))
+    : undefined;
   // 严格 guard：previewUrl 必须为有效 http(s) URL 才允许计算 origin 并 postMessage
   const safePreviewUrl = previewUrl && /^https?:\/\//.test(previewUrl) ? previewUrl : "";
   const previewOrigin = safePreviewUrl ? new URL(safePreviewUrl).origin : "*";
@@ -81,10 +88,19 @@ export function ArtifactCanvas({
   const trackControls = useEditorStore((store) => store.trackControls);
   // 若任一音频轨道被静音，预览音频也静音（粗粒度，单轨静音需要 preview iframe 支持）
   const anyAudioMuted = artifact.editableLayers.some((layer) => layer.kind === "audio" && resolveTrackControls(layer.id, layer.kind, trackControls).muted);
-  const activeImportedMedia = artifact.editableLayers.filter((layer) => !layer.deleted && layer.visible && layer.assetId
-    && currentFrame >= layer.startFrame && currentFrame < layer.startFrame + layer.durationFrames)
+  const baseUnderlayLayerId = videoSrc && canvas
+    ? artifact.editableLayers.find((layer) => !layer.deleted && layer.kind === "video" && layer.startFrame === 0 && !layer.borderRadius && layer.width >= canvas.width && layer.height >= canvas.height)?.id
+    : undefined;
+  const activeImportedAudio = artifact.editableLayers.filter((layer) => !layer.deleted && layer.visible && layer.assetId
+    && effectiveFrame >= layer.startFrame && effectiveFrame < layer.startFrame + layer.durationFrames)
     .map((layer) => ({ layer, asset: assets.find((asset) => asset.id === layer.assetId) }))
-    .filter((entry): entry is { layer: EditableLayer; asset: Asset } => Boolean(entry.asset));
+    .filter((entry): entry is { layer: EditableLayer; asset: Asset } => Boolean(entry.asset) && entry.asset!.kind === "audio");
+  const activeBackdropBlur = artifact.editableLayers.reduce((maxBlur, layer) => {
+    if (layer.deleted || !layer.visible || layer.kind !== "motion-component") return maxBlur;
+    if (effectiveFrame < layer.startFrame || effectiveFrame >= layer.startFrame + layer.durationFrames) return maxBlur;
+    const blur = Number((layer.motionProps as Record<string, unknown> | undefined)?.backdropBlur ?? 0);
+    return Number.isFinite(blur) && blur > maxBlur ? blur : maxBlur;
+  }, 0);
 
   // 滚轮缩放：Ctrl/Cmd + 滚轮 = 以鼠标位置为中心缩放
   // 标记用户主动缩放，避免 ResizeObserver 在用户缩放后被 fit 计算覆盖
@@ -226,12 +242,12 @@ export function ArtifactCanvas({
     media.forEach((element) => {
       const startFrame = Number(element.dataset.startFrame ?? 0);
       const mediaStartFrame = Number(element.dataset.mediaStartFrame ?? 0);
-      const target = Math.max(0, (currentFrame - startFrame + mediaStartFrame) / canvas.fps);
+      const target = Math.max(0, (effectiveFrame - startFrame + mediaStartFrame) / canvas.fps);
       if (Math.abs(element.currentTime - target) > (playing ? 0.2 : 0.04)) { try { element.currentTime = target; } catch {} }
       element.muted = muted || anyAudioMuted;
       if (playing) void element.play().catch(() => undefined); else element.pause();
     });
-  }, [activeImportedMedia.length, anyAudioMuted, canvas, currentFrame, muted, playing]);
+  }, [activeImportedAudio.length, anyAudioMuted, canvas, effectiveFrame, muted, playing]);
   useEffect(() => {
     if (!safePreviewUrl) return;
     previewRef.current?.contentWindow?.postMessage({ type: "KANVIS_PREVIEW_SYNC_LAYERS", layers: artifact.editableLayers }, previewOrigin);
@@ -342,42 +358,56 @@ export function ArtifactCanvas({
             src={safePreviewUrl}
             title="HyperFrames 实时特效画布"
           />
-        ) : videoSrc && (videoSrc.startsWith("http") || videoSrc.startsWith("/api/")) ? (
+        ) : null}
+        {/* 口播底片始终叠在实时监视器底层：即使 HyperFrames iframe 404/黑屏，也能看见人像 + SVG 动效。 */}
+        {videoSrc && (videoSrc.startsWith("http") || videoSrc.startsWith("/api/")) ? (
           <video
-            className="artifact-canvas-video"
+            className={safePreviewUrl ? "kanvis-base-underlay" : "artifact-canvas-video"}
             controls={false}
             muted={muted}
             onEnded={() => onPlayingChange(false)}
             onPause={() => onPlayingChange(false)}
             onPlay={() => onPlayingChange(true)}
-            onTimeUpdate={(event) => onTimeChange(Math.round(event.currentTarget.currentTime * canvas.fps))}
-            preload="metadata"
+            onTimeUpdate={(event) => { if (!safePreviewUrl) onTimeChange(Math.round(event.currentTarget.currentTime * canvas.fps)); }}
+            preload="auto"
             ref={videoRef}
             src={videoSrc}
+            style={activeBackdropBlur > 0 ? { filter: `blur(${activeBackdropBlur}px)`, transform: "scale(1.03)" } : undefined}
           />
         ) : null}
         {/* previewAudioSrc 同样禁止空字符串挂载；http/https 同源或本引擎相对路径才允许 */}
         {previewAudioSrc && (previewAudioSrc.startsWith("http") || previewAudioSrc.startsWith("/")) ? (
           <video aria-hidden="true" className="artifact-preview-audio-source" muted={muted} playsInline preload="auto" ref={previewAudioRef} src={previewAudioSrc} />
         ) : null}
-        {activeImportedMedia.map(({ layer, asset }) => asset.kind === "image" ? (
-          <img alt={asset.name} className="kanvis-imported-visual" key={layer.id} src={`/api/assets/file?id=${encodeURIComponent(asset.id)}`} style={{ left: layer.x, top: layer.y, width: layer.width, height: layer.height, opacity: layer.opacity, transform: `rotate(${layer.rotation}deg)`, objectFit: layer.objectFit ?? "cover" }} />
-        ) : asset.kind === "video" ? (
-          <video className="kanvis-imported-media kanvis-imported-visual" data-media-start-frame={layer.mediaStartFrame ?? 0} data-start-frame={layer.startFrame} key={layer.id} playsInline preload="metadata" src={`/api/assets/file?id=${encodeURIComponent(asset.id)}`} style={{ left: layer.x, top: layer.y, width: layer.width, height: layer.height, opacity: layer.opacity, transform: `rotate(${layer.rotation}deg)`, objectFit: layer.objectFit ?? "cover" }} />
-        ) : (
+        {activeImportedAudio.map(({ layer, asset }) => (
           <audio className="kanvis-imported-media" data-media-start-frame={layer.mediaStartFrame ?? 0} data-start-frame={layer.startFrame} key={layer.id} preload="metadata" src={`/api/assets/file?id=${encodeURIComponent(asset.id)}`} />
         ))}
         <div className="artifact-canvas-dim" />
-        {artifact.editableLayers.filter((layer) => !layer.deleted && layer.visible
-          && !resolveTrackControls(layer.id, layer.kind, trackControls).hidden
-          && layer.allowedEdits.some((property) => ["x", "y", "width", "height", "rotation", "opacity", "visible", "locked", "text"].includes(property))
-          && currentFrame >= layer.startFrame
-          && currentFrame < layer.startFrame + layer.durationFrames).map((layer) => (
+        {artifact.editableLayers
+          .map((layer, orderIndex) => ({ layer, orderIndex }))
+          .filter(({ layer }) => !layer.deleted && layer.visible
+            && !resolveTrackControls(layer.id, layer.kind, trackControls).hidden
+            && layer.allowedEdits.some((property) => ["x", "y", "width", "height", "rotation", "opacity", "visible", "locked", "text", "motionProps"].includes(property))
+            && effectiveFrame >= layer.startFrame
+            && effectiveFrame < layer.startFrame + layer.durationFrames)
+          .map(({ layer, orderIndex }) => {
+            const layerAsset = layer.assetId ? assets.find((asset) => asset.id === layer.assetId) : undefined;
+            const zIndex = layer.id === baseUnderlayLayerId
+              ? 2
+              : layer.kind === "caption"
+                ? 90 + orderIndex
+                : 10 + orderIndex;
+            return (
           <LayerBox
             key={layer.id}
             layer={layer}
-            currentFrame={currentFrame}
+            asset={layer.id === baseUnderlayLayerId ? undefined : layerAsset}
+            zIndex={zIndex}
+            currentFrame={effectiveFrame}
+            playing={playing}
+            fps={canvas.fps}
             scale={scale}
+            isLiveEngine={Boolean(safePreviewUrl)}
             selected={layer.id === selectedLayerId}
             activeCaption={layer.kind === "caption" ? activeCaption : undefined}
             onSelect={() => onSelect(layer.id)}
@@ -387,7 +417,8 @@ export function ArtifactCanvas({
             onCaptionCommit={onCaptionCommit}
             onBeginCaptionEdit={() => onPlayingChange(false)}
           />
-        ))}
+            );
+          })}
         {marquee ? <div className="artifact-canvas-marquee" style={{ left: Math.min(marquee.x0, marquee.x1), top: Math.min(marquee.y0, marquee.y1), width: Math.abs(marquee.x1 - marquee.x0), height: Math.abs(marquee.y1 - marquee.y0) }}><span>{selectedLayerIds.length ? `${selectedLayerIds.length} 个已选` : "框选图层"}</span></div> : null}
       </div>
       <div className="artifact-playback-controls">
@@ -425,10 +456,15 @@ function formatPlaybackTime(seconds: number) {
   return `${minutes}:${Math.floor(seconds % 60).toString().padStart(2, "0")}`;
 }
 
-function LayerBox({ layer, currentFrame, scale, selected, activeCaption, onSelect, onDraft, onCommit, onCaptionDraft, onCaptionCommit, onBeginCaptionEdit }: {
+function LayerBox({ layer, asset, zIndex, currentFrame, playing, fps, scale, isLiveEngine, selected, activeCaption, onSelect, onDraft, onCommit, onCaptionDraft, onCaptionCommit, onBeginCaptionEdit }: {
   layer: EditableLayer;
+  asset?: Asset | undefined;
+  zIndex: number;
   currentFrame: number;
+  playing: boolean;
+  fps: number;
   scale: number;
+  isLiveEngine: boolean;
   selected: boolean;
   activeCaption?: Caption | undefined;
   onSelect: () => void;
@@ -572,7 +608,20 @@ function LayerBox({ layer, currentFrame, scale, selected, activeCaption, onSelec
   return (
     <Rnd
       bounds="parent"
-      className={`artifact-layer-box ${selected ? "selected" : ""} ${layer.locked ? "locked" : ""} ${canEditText || canEditCaption ? "text-editable" : ""} ${editing ? "text-editing" : ""}`}
+      className={`artifact-layer-box kind-${layer.kind} ${selected ? "selected" : ""} ${layer.locked ? "locked" : ""} ${canEditText || canEditCaption ? "text-editable" : ""} ${editing ? "text-editing" : ""}`}
+      data-layer-id={layer.id}
+      {...(selected ? {
+        resizeHandleClasses: {
+          topLeft: "kanvis-rnd-handle corner tl",
+          topRight: "kanvis-rnd-handle corner tr",
+          bottomLeft: "kanvis-rnd-handle corner bl",
+          bottomRight: "kanvis-rnd-handle corner br",
+          top: "kanvis-rnd-handle edge top",
+          bottom: "kanvis-rnd-handle edge bottom",
+          left: "kanvis-rnd-handle edge left",
+          right: "kanvis-rnd-handle edge right",
+        },
+      } : {})}
       disableDragging={!canMove || editing}
       enableResizing={canResize && selected && !editing}
       onClick={onSelect}
@@ -591,6 +640,7 @@ function LayerBox({ layer, currentFrame, scale, selected, activeCaption, onSelec
       position={{ x: draft.x, y: draft.y }}
       scale={scale}
       size={{ width: draft.width, height: draft.height }}
+      style={{ zIndex: editing ? 120 : zIndex }}
     >
       {editing ? <div className="artifact-layer-inline-editor" onDoubleClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()} ref={editorRef}>
         <div className="artifact-layer-inline-heading"><strong>{editingCaptionId ? "编辑当前字幕" : "编辑画面文字"}</strong><span>输入时实时预览</span></div>
@@ -623,13 +673,92 @@ function LayerBox({ layer, currentFrame, scale, selected, activeCaption, onSelec
           value={editingCaptionId ? captionDraft : textDraft}
         />
         <div className="artifact-layer-inline-actions"><span>Enter 或点击空白处完成 · Shift+Enter 换行 · Esc 取消</span><button disabled={savingText} onClick={editingCaptionId ? cancelCaptionEdit : cancelTextEdit} type="button">取消</button><button className="primary" disabled={savingText} onClick={() => editingCaptionId ? void saveCaptionEdit() : void saveTextEdit()} type="button">{savingText ? "保存中…" : "完成"}</button></div>
-      </div> : layer.kind === "motion-component" ? <MotionComponentPreview layer={layer} currentFrame={currentFrame} /> : <><span>{layer.name ?? layer.id}</span>{(canEditText || canEditCaption) && selected ? <small>{canEditCaption ? "双击修改当前字幕" : "双击修改文字"}</small> : null}</>}
+      </div> : (layer.kind === "motion-component" && Boolean(getMotionCatalogItem(layer.componentId))) ? <MotionComponentPreview layer={layer} currentFrame={currentFrame} fps={fps} /> : (layer.kind === "video" && asset) ? <LayerVideoPreview layer={layer} asset={asset} currentFrame={currentFrame} playing={playing} fps={fps} /> : (layer.kind === "image" && asset) ? (
+        <img
+          alt={asset.name}
+          className="kanvis-layer-media"
+          src={`/api/assets/file?id=${encodeURIComponent(asset.id)}`}
+          style={{
+            borderRadius: layer.borderRadius,
+            objectFit: layer.objectFit ?? "cover",
+            objectPosition: layer.objectPosition ?? "50% 50%",
+            opacity: layer.opacity,
+          }}
+        />
+      ) : (layer.kind === "caption" && activeCaption && !isLiveEngine) ? (
+        <div className="kanvis-live-caption-wrap">
+          <div
+            className="kanvis-live-caption-box"
+            style={{
+              fontFamily: layer.textStyle?.fontFamily,
+              fontSize: layer.textStyle?.fontSize,
+              fontWeight: layer.textStyle?.fontWeight,
+              color: layer.textStyle?.color,
+              backgroundColor: layer.textStyle?.backgroundColor,
+              textAlign: layer.textStyle?.textAlign,
+            }}
+          >
+            {activeCaption.text}
+          </div>
+        </div>
+      ) : isLiveEngine ? (
+        selected ? (
+          <div className="artifact-layer-floating-tag">
+            {layer.name ?? layer.id}
+            {canEditCaption || canEditText ? " · 双击改字 / 拖拽移位" : canMove ? " · 拖拽移位" : ""}
+          </div>
+        ) : null
+      ) : selected ? (
+        <div className="artifact-layer-floating-tag">
+          {layer.name ?? layer.id} (切换实时预览可编辑原片特效)
+        </div>
+      ) : null}
     </Rnd>
   );
 }
 
-function MotionComponentPreview({ layer, currentFrame }: { layer: EditableLayer; currentFrame: number }) {
+function LayerVideoPreview({ layer, asset, currentFrame, playing, fps }: { layer: EditableLayer; asset: Asset; currentFrame: number; playing: boolean; fps: number }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const src = `/api/assets/file?id=${encodeURIComponent(asset.id)}`;
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const rawTarget = Math.max(0, (currentFrame - layer.startFrame + (layer.mediaStartFrame ?? 0)) / Math.max(1, fps));
+    const applySeek = () => {
+      const clamped = Number.isFinite(el.duration) && el.duration > 0 ? Math.min(Math.max(0, el.duration - 0.04), rawTarget) : rawTarget;
+      if (Math.abs(el.currentTime - clamped) > (playing ? 0.16 : 0.02)) {
+        try { el.currentTime = clamped; } catch {}
+      }
+      if (playing) void el.play().catch(() => undefined);
+      else el.pause();
+    };
+    if (el.readyState >= 1) applySeek();
+    el.addEventListener("loadedmetadata", applySeek, { once: true });
+    return () => el.removeEventListener("loadedmetadata", applySeek);
+  }, [currentFrame, fps, layer.mediaStartFrame, layer.startFrame, playing, src]);
+  const hasFrame = Boolean(layer.borderRadius) && !asset.mimeType?.includes("webm");
+  return (
+    <video
+      className="kanvis-layer-media"
+      muted
+      playsInline
+      preload="auto"
+      ref={ref}
+      src={src}
+      style={{
+        background: "transparent",
+        borderRadius: layer.borderRadius,
+        objectFit: layer.objectFit ?? "cover",
+        objectPosition: layer.objectPosition ?? "50% 20%",
+        opacity: layer.opacity,
+        boxShadow: hasFrame ? "0 18px 46px rgba(15, 23, 42, 0.24)" : "none",
+      }}
+    />
+  );
+}
+
+function MotionComponentPreview({ layer, currentFrame, fps }: { layer: EditableLayer; currentFrame: number; fps: number }) {
   const localFrame = Math.max(0, currentFrame - layer.startFrame);
-  const markup = renderMotionComponentSvg({ componentId: layer.componentId ?? "TitleReveal", props: { ...(layer.motionProps ?? {}), backgroundOpacity: layer.backgroundOpacity ?? .82 }, frame: localFrame, width: layer.width, height: layer.height });
+  const markup = renderMotionComponentSvg({ componentId: layer.componentId ?? "TitleReveal", props: { ...(layer.motionProps ?? {}), fps, backgroundOpacity: layer.backgroundOpacity ?? .82 }, frame: localFrame, width: layer.width, height: layer.height });
   return <div className="kanvis-motion-component-svg" dangerouslySetInnerHTML={{ __html: markup }} />;
 }

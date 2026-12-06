@@ -36,7 +36,11 @@ export type EditorShortcutAction =
   | "cycle-playback-speed"
   | "pause-playback"
   | "toggle-hand-tool"
-  | "toggle-snap";
+  | "toggle-snap"
+  | "toggle-marker"
+  | "toggle-disable"
+  | "copy-attributes"
+  | "paste-attributes";
 
 export function editorShortcutAction(input: {
   key: string;
@@ -49,17 +53,24 @@ export function editorShortcutAction(input: {
 }): EditorShortcutAction | null {
   const command = input.ctrlKey || input.metaKey;
 
-  // Ctrl/Cmd combos (work even with simple focus, but not in inputs — caller handles that)
-  if (command && input.key.toLowerCase() === "z") return input.shiftKey ? "redo" : "undo";
-  if (command && input.key.toLowerCase() === "y") return "redo";
-  if (command && input.key.toLowerCase() === "b") return "split-at-playhead";
-  if (command && input.key.toLowerCase() === "d") return "duplicate-clip";
+  // Ctrl/Cmd combos (work even with simple focus, also support Windows IME via event.code)
+  const key = input.key.toLowerCase();
+  if (command && (key === "z" || input.code === "KeyZ")) return input.shiftKey ? "redo" : "undo";
+  if (command && (key === "y" || input.code === "KeyY")) return "redo";
+  if (command && (key === "b" || input.code === "KeyB")) return "split-at-playhead";
+  if (command && (key === "d" || input.code === "KeyD")) return "duplicate-clip";
   // Ctrl+Shift+A = 反选（deselect），必须先于 Ctrl+A 判断，否则 select-all 会吞掉
-  if (command && input.shiftKey && input.key.toLowerCase() === "a") return "deselect-all";
-  if (command && input.key.toLowerCase() === "a") return "select-all";
+  if (command && input.shiftKey && (key === "a" || input.code === "KeyA")) return "deselect-all";
+  if (command && input.shiftKey && (key === "c" || input.code === "KeyC")) return "copy-attributes";
+  if (command && input.shiftKey && (key === "v" || input.code === "KeyV")) return "paste-attributes";
+  if (command && (key === "a" || input.code === "KeyA")) return "select-all";
   if (command && input.key === "=" || (command && input.key === "+")) return "zoom-in";
   if (command && input.key === "-") return "zoom-out";
   if (command && input.key === "0") return "zoom-fit";
+
+  // OpenFilm-inspired Shift single-letter shortcuts (markers + non-destructive clip disable)
+  if (!command && input.shiftKey && input.key.toLowerCase() === "m") return "toggle-marker";
+  if (!command && input.shiftKey && input.key.toLowerCase() === "e") return "toggle-disable";
 
   // Single-key shortcuts (JianYing style — only when not typing)
   if (input.code === "Space") return "toggle-playback";
@@ -115,6 +126,10 @@ export const SHORTCUT_LABELS: Record<string, string> = {
   "pause-playback": "K",
   "toggle-hand-tool": "H",
   "toggle-snap": "S",
+  "toggle-marker": "Shift+M",
+  "toggle-disable": "Shift+E",
+  "copy-attributes": "Ctrl+Shift+C",
+  "paste-attributes": "Ctrl+Shift+V",
 };
 
 /**
@@ -145,6 +160,10 @@ export const SHORTCUT_HELP_GROUPS: Array<{ title: string; items: Array<{ action:
       { action: "delete-selected", label: "删除片段" },
       { action: "ripple-delete", label: "波纹删除" },
       { action: "duplicate-clip", label: "复制片段" },
+      { action: "toggle-disable", label: "停用/启用片段" },
+      { action: "copy-attributes", label: "复制图层属性" },
+      { action: "paste-attributes", label: "选择性粘贴属性" },
+      { action: "toggle-marker", label: "添加/移除标记" },
       { action: "select-all", label: "全选" },
       { action: "deselect-all", label: "取消全选" },
     ],

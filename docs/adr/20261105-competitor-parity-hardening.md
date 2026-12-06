@@ -26,6 +26,10 @@ No new dependency is introduced. The fixes compose existing Kanvis artifact oper
 
 ## Rejected alternatives
 
+## Open-source review: component usability correction
+
+Reuse the existing React disclosure state and native HTML details/summary for secondary import controls; no dependency is needed. Keep the existing deterministic SVG renderer rather than adding a chart library for two small primitives. Overlay Studio remains a workflow reference only. Correct comparison and ring primitives by component ID, using the existing escaped property contract; this avoids category-wide substitutions that misrepresent the selected component. Validate TypeScript and the existing component renderer suite. Browser verification remains outstanding until the local review browser is available.
+
 - Automatically stretch or rewrite the Kanvis canvas to the imported source duration: rejected because it silently mutates the user's edit master.
 - Copy Overlay Studio card or export implementations: rejected because its public license is not compatible with Kanvis commercial redistribution.
 - Transpile arbitrary TSX into HyperFrames: rejected because it is lossy and unsafe; execution stays inside the Remotion adapter.

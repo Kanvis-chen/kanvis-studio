@@ -5,16 +5,22 @@ import {
   Check,
   ChevronLeft,
   CircleAlert,
+  Code2,
   FileVideo,
   Folder,
   History,
+  Image,
   Layers,
   Library,
   LoaderCircle,
   type LucideIcon,
+  Pause,
+  Play,
+  Plus,
   Redo2,
   RefreshCw,
   RotateCcw,
+  Search,
   Send,
   SlidersHorizontal,
   Sparkles,
@@ -24,13 +30,15 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { EditableLayerPatch, EditableParameter, EditableParameterValue, VisualArtifact } from "@visualhyper/core";
-import { MOTION_CATALOG, MOTION_SCENE_PACK_VERSION, renderMotionComponentSvg } from "@visualhyper/core";
-import type { ProjectOperation } from "@visualhyper/core";
+import { FLAGSHIP_50_LENSES, FLAGSHIP_50_MOTION_GROUPS, MARKER_COLORS, MOTION_CATALOG, MOTION_SCENE_PACK_VERSION, renderMotionComponentSvg, type EditableLayerPatch, type EditableParameter, type EditableParameterValue, type ProjectOperation, type TimelineMarker, type VisualArtifact } from "@visualhyper/core";
 
 import {
   addArtifactLayer,
+  applyArtifactBatch,
+  type ArtifactBatchOperationClient,
   deleteArtifactLayer,
+  deleteMarker,
+  getAIConfig,
   getArtifact,
   isMcpSession,
   inspectRemotionProject,
@@ -39,11 +47,14 @@ import {
   exportRemotionRoundtrip,
   generateAduProject,
   importAduProject,
+  listMarkers,
   probeAduSkill,
   planSemanticCaptions,
   renderRemotionNativePreview,
   registerMotionPackageVersion,
   redoArtifactEdit,
+  saveMarker,
+  sendAIChat,
   setArtifactQualityIssueIgnored,
   splitArtifactLayer,
   startPreview,
@@ -51,6 +62,7 @@ import {
   uploadAsset,
   updateArtifactParameter,
   updateArtifactLayer,
+  type PublicAIRelayConfig,
   type ResolvedArtifactClient,
   type RemotionInspectionClient,
 } from "../api";
@@ -59,12 +71,15 @@ import { lintComposition, qualityIssueKey } from "../composition-lint";
 import { resolveTrackControls, useEditorStore } from "../store";
 import { motionPackageToLayers, parseMotionPackage } from "../motion-import";
 import { ArtifactCanvas, type LayerPreviewDraft } from "./ArtifactCanvas";
+import { AIConfigModal } from "./AIConfigModal";
 import { ArtifactInspector } from "./ArtifactInspector";
 import { ArtifactTimeline, canSplitLayerAtFrame } from "./ArtifactTimeline";
 import { editorShortcutAction, SHORTCUT_HELP_GROUPS, SHORTCUT_LABELS } from "./keyboard-shortcuts";
 import { parseAIIntent } from "./ai-commands";
 import { ChatPanel } from "./ChatPanel";
+import { AICodeStreamPanel, AIShowcaseModal, LiveAIEditFX } from "./AIShowcaseOverlay";
 import { OperationToast } from "./OperationToast";
+import { buildPastePatchForLayer, extractCopiedLayerAttrs, PasteAttrsDialog, type AttrGroupId, type CopiedLayerAttrs } from "./PasteAttrsDialog";
 
 const MIN_DURATION_FRAMES = 3;
 
@@ -85,12 +100,13 @@ export function artifactStatusText(artifact: Pick<VisualArtifact, "outputs" | "s
 
 // ── Resource Panel Tabs ──────────────────────────────────────────────
 
-type ResourceTabDef = { id: "media" | "effects" | "templates" | "layers" | "ai"; label: string; icon: LucideIcon };
+type ResourceTabDef = { id: "media" | "effects" | "templates" | "layers" | "code" | "ai"; label: string; icon: LucideIcon };
 const RESOURCE_TABS: ResourceTabDef[] = [
   { id: "media", label: "素材", icon: Library },
   { id: "effects", label: "特效", icon: Sparkles },
-  { id: "templates", label: "模板", icon: Wand2 },
   { id: "layers", label: "图层", icon: Layers },
+  { id: "code", label: "代码流", icon: Code2 },
+  { id: "templates", label: "模板", icon: Wand2 },
   { id: "ai", label: "AI", icon: Send },
 ];
 
@@ -152,6 +168,56 @@ export function EditorShell() {
   const [previewDraft, setPreviewDraft] = useState<LayerPreviewDraft | null>(null);
   const [muted, setMuted] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [markers, setMarkers] = useState<TimelineMarker[]>([]);
+  const [copiedAttrs, setCopiedAttrs] = useState<CopiedLayerAttrs | null>(null);
+  const [pasteAttrsOpen, setPasteAttrsOpen] = useState(false);
+  const [aiConfigOpen, setAiConfigOpen] = useState(false);
+  const [aiRelayConfig, setAiRelayConfig] = useState<PublicAIRelayConfig | null>(null);
+  const [showcaseOpen, setShowcaseOpen] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get("showcase") === "1";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    void getAIConfig().then(setAiRelayConfig).catch(() => undefined);
+    const onOpenConfig = () => {
+      void getAIConfig().then(setAiRelayConfig).catch(() => undefined);
+      setAiConfigOpen(true);
+    };
+    window.addEventListener("kanvis:open-ai-config", onOpenConfig);
+    return () => window.removeEventListener("kanvis:open-ai-config", onOpenConfig);
+  }, []);
+  const [liveAiFx, setLiveAiFx] = useState(true);
+  const [replayingBuild, setReplayingBuild] = useState(false);
+  const [replaySpeed, setReplaySpeed] = useState<1 | 2 | 4>(2);
+  const [replayRevealSet, setReplayRevealSet] = useState<Set<string> | null>(null);
+  const [freshLayerId, setFreshLayerId] = useState<string | null>(null);
+  const replaySpeedRef = useRef<1 | 2 | 4>(2);
+  replaySpeedRef.current = replaySpeed;
+  const replayRafRef = useRef<number | null>(null);
+
+  const stopReplayBuild = (announce = false) => {
+    if (replayRafRef.current !== null) cancelAnimationFrame(replayRafRef.current);
+    replayRafRef.current = null;
+    setReplayingBuild(false);
+    setReplayRevealSet(null);
+    setFreshLayerId(null);
+    setPlaying(false);
+    if (announce) {
+      pushToast("已切换至人工精修模式：所有轨道支持自由拖拽、撤销、调位置与改字体", "success");
+    }
+  };
+
+  useEffect(() => () => {
+    if (replayRafRef.current !== null) cancelAnimationFrame(replayRafRef.current);
+  }, []);
+  useEffect(() => {
+    const onOpenShowcase = () => setShowcaseOpen(true);
+    window.addEventListener("kanvis:open-showcase", onOpenShowcase);
+    return () => window.removeEventListener("kanvis:open-showcase", onOpenShowcase);
+  }, []);
   const [aiInput, setAiInput] = useState("");
   const [aiBusy, setAiBusy] = useState(false);
   const aiMessages = useEditorStore((state) => state.aiMessages);
@@ -159,6 +225,22 @@ export function EditorShell() {
   const clearAIMessages = useEditorStore((state) => state.clearAIMessages);
   const aiPanelOpen = useEditorStore((state) => state.aiPanelOpen);
   const pushToast = useEditorStore((state) => state.pushToast);
+  useEffect(() => {
+    if (!project?.projectId) return;
+    const is50fx =
+      project.projectId === "project-kanvis-50fx-showcase-20261202" ||
+      Boolean(project.metadata?.title && String(project.metadata.title).includes("50个口播"));
+    if (!is50fx) return;
+    const key = "kanvis.demo50fx.welcomed";
+    try {
+      if (window.localStorage.getItem(key) === "1") return;
+      window.localStorage.setItem(key, "1");
+    } catch {
+      // ignore storage failures
+    }
+    setResourceTab("templates");
+    pushToast("已加载 50 特效介绍工程：按空格播放，或点监视器上的「全屏演示导出」看代码建轨实时预览", "success");
+  }, [project?.projectId, project?.metadata?.title, pushToast, setResourceTab]);
   const previewDraftSequence = useRef(0);
   currentFrameRef.current = currentFrame;
   // M4 任务 4：hover 预览帧桥接。时间线标尺 hover 时派发 onHoverPreview(frame)，
@@ -184,6 +266,122 @@ export function EditorShell() {
     return () => { if (hoverPreviewRafRef.current !== null) cancelAnimationFrame(hoverPreviewRafRef.current); };
   }, []);
 
+  async function refreshMarkers() {
+    try {
+      setMarkers(await listMarkers());
+    } catch {
+      // keep current markers on transient error
+    }
+  }
+
+  async function toggleMarkerAtFrame(frameInput?: number) {
+    const frame = Math.max(0, Math.round(frameInput ?? currentFrameRef.current));
+    const existing = markers.find((m) => Math.abs(m.frame - frame) <= 2);
+    try {
+      if (existing) {
+        const next = await deleteMarker(existing.id);
+        setMarkers(next);
+        pushToast(`已移除标记（${formatTimeFromFrame(existing.frame, resolvedRef.current?.artifact.canvas?.fps ?? 30)}）`, "info");
+      } else {
+        const color = MARKER_COLORS[markers.length % MARKER_COLORS.length]!;
+        const fps = resolvedRef.current?.artifact.canvas?.fps ?? 30;
+        const next = await saveMarker({
+          id: `mk-${Date.now().toString(36)}`,
+          frame,
+          color,
+          name: `审片点 ${markers.length + 1}`,
+          ...(selectedLayerId ? { layerId: selectedLayerId } : {}),
+        });
+        setMarkers(next);
+        pushToast(`已添加时间线标记（${formatTimeFromFrame(frame, fps)}）`, "success");
+      }
+    } catch (cause) {
+      pushToast(cause instanceof Error ? cause.message : "标记保存失败", "error");
+    }
+  }
+
+  async function removeMarkerById(id: string) {
+    try {
+      setMarkers(await deleteMarker(id));
+    } catch (cause) {
+      pushToast(cause instanceof Error ? cause.message : "删除标记失败", "error");
+    }
+  }
+
+  function handleCopyAttributes(targetLayerId?: string) {
+    const id = targetLayerId || selectedLayerId;
+    const target = resolvedRef.current?.artifact.editableLayers.find((l) => l.id === id && !l.deleted);
+    if (!target) return;
+    setCopiedAttrs(extractCopiedLayerAttrs(target));
+    pushToast(`已复制「${target.name ?? target.id}」的图层属性，按 Ctrl+Shift+V 选择性粘贴`, "success");
+  }
+
+  async function handlePasteAttributes(groups: ReadonlySet<AttrGroupId>) {
+    if (!copiedAttrs || !resolvedRef.current) return;
+    const targets = selectedLayerIds
+      .map((id) => resolvedRef.current!.artifact.editableLayers.find((l) => l.id === id && !l.deleted))
+      .filter((l): l is NonNullable<typeof l> => Boolean(l))
+      .filter((l) => !l.locked);
+    if (!targets.length) {
+      pushToast("请先选中至少一个未锁定的目标图层", "error");
+      setPasteAttrsOpen(false);
+      return;
+    }
+    const operations: ArtifactBatchOperationClient[] = [];
+    for (const target of targets) {
+      const patch = buildPastePatchForLayer(target, copiedAttrs, groups);
+      if (Object.keys(patch).length > 0) {
+        operations.push({ type: "update_layer", layerId: target.id, patch });
+      }
+    }
+    setPasteAttrsOpen(false);
+    if (!operations.length) {
+      pushToast("所选属性在目标图层上不可编辑", "info");
+      return;
+    }
+    try {
+      await commitQueue.current;
+      const current = resolvedRef.current;
+      if (!current) return;
+      const next = await applyArtifactBatch(current.artifact.editRevision, operations, `选择性粘贴属性 (${operations.length} 个图层)`);
+      resolvedRef.current = next;
+      setResolved(next);
+      setError("");
+      pushToast(`已将属性粘贴到 ${operations.length} 个图层（可单步撤销）`, "success");
+    } catch (cause) {
+      pushToast(cause instanceof Error ? cause.message : "粘贴属性失败", "error");
+    }
+  }
+
+  async function toggleDisableSelected(explicitId?: string) {
+    const current = resolvedRef.current;
+    if (!current) return;
+    const ids = explicitId ? [explicitId] : selectedLayerIds;
+    const targets = ids
+      .map((id) => current.artifact.editableLayers.find((l) => l.id === id && !l.deleted))
+      .filter((l): l is NonNullable<typeof l> => Boolean(l))
+      .filter((l) => !l.locked && l.allowedEdits.includes("visible"));
+    if (!targets.length) return;
+    const nextVisible = !targets[0]!.visible;
+    const operations: ArtifactBatchOperationClient[] = targets.map((layer) => ({
+      type: "update_layer",
+      layerId: layer.id,
+      patch: { visible: nextVisible },
+    }));
+    try {
+      await commitQueue.current;
+      const latest = resolvedRef.current;
+      if (!latest) return;
+      const next = await applyArtifactBatch(latest.artifact.editRevision, operations, nextVisible ? "启用片段" : "停用片段");
+      resolvedRef.current = next;
+      setResolved(next);
+      setError("");
+      pushToast(nextVisible ? `已启用 ${operations.length} 个片段` : `已非破坏性停用 ${operations.length} 个片段`, "info");
+    } catch (cause) {
+      pushToast(cause instanceof Error ? cause.message : "切换片段状态失败", "error");
+    }
+  }
+
   async function refresh() {
     try {
       const next = await getArtifact();
@@ -202,6 +400,7 @@ export function EditorShell() {
   }
   useEffect(() => {
     void refresh();
+    void refreshMarkers();
     let eventSource: EventSource | null = null;
     let fallbackTimer: number | null = null;
     let reconnectTimer: number | null = null;
@@ -234,6 +433,7 @@ export function EditorShell() {
           void refresh();
         });
         eventSource.addEventListener("artifact-error", () => { void refresh(); });
+        eventSource.addEventListener("markers", () => { void refreshMarkers(); });
         eventSource.onerror = () => {
           eventSource?.close();
           eventSource = null;
@@ -305,12 +505,29 @@ export function EditorShell() {
     return () => window.removeEventListener("kanvis:artifact-history", onHistory);
   }, []);
 
+  useEffect(() => {
+    if (!resolved) return;
+    window.dispatchEvent(new CustomEvent("kanvis:artifact-changed", { detail: resolved }));
+  }, [resolved]);
+
   // ── Keyboard Shortcuts (JianYing style) ────────────────────────────
   useEffect(() => {
+    const isTextEntryFocused = (el: Element | null): boolean => {
+      if (!el) return false;
+      if (el.matches("textarea,[contenteditable='true']")) return true;
+      if (el.tagName === "INPUT") {
+        const type = ((el as HTMLInputElement).type || "text").toLowerCase();
+        return !["range", "checkbox", "radio", "color", "button", "submit", "reset", "file"].includes(type);
+      }
+      return false;
+    };
     const shortcut = (event: KeyboardEvent) => {
-      if (document.activeElement?.matches("input,textarea,select,[contenteditable='true']")) return;
       const action = editorShortcutAction(event);
       if (!action) return;
+      const active = document.activeElement;
+      // 非文本控件（进度条滑块、缩放滑块、复选框、下拉框）不拦截 Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y
+      if (isTextEntryFocused(active)) return;
+      if (active?.tagName === "SELECT" && action !== "undo" && action !== "redo") return;
 
       switch (action) {
         case "undo":
@@ -413,6 +630,23 @@ export function EditorShell() {
           event.preventDefault();
           setSelectedLayerIds([]);
           useEditorStore.getState().clearSelection();
+          break;
+        case "toggle-marker":
+          event.preventDefault();
+          void toggleMarkerAtFrame(currentFrameRef.current);
+          break;
+        case "toggle-disable":
+          event.preventDefault();
+          void toggleDisableSelected();
+          break;
+        case "copy-attributes":
+          event.preventDefault();
+          handleCopyAttributes();
+          break;
+        case "paste-attributes":
+          event.preventDefault();
+          if (copiedAttrs && selectedLayerIds.length > 0) setPasteAttrsOpen(true);
+          else pushToast(copiedAttrs ? "请先选中要粘贴属性的目标图层" : "请先选中图层按 Ctrl+Shift+C 复制属性", "info");
           break;
         // NOTE (G0 / spec 4.3.0): split-at-playhead 与 delete-selected 已从本处移除。
         // 时间线片段/字幕的分割与删除由 ArtifactTimeline 自身的 keydown 统一处理
@@ -607,7 +841,13 @@ export function EditorShell() {
     if (previewing || previewUrl) return;
     setPreviewing(true);
     try { setPreviewUrl((await startPreview()).url); setError(""); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "实时预览启动失败"); }
+    catch (cause) {
+      setPreviewUrl("");
+      const message = cause instanceof Error ? cause.message : "实时预览启动失败";
+      // 无 HyperFrames composition 时回退本地口播底片 + MotionComponent 实时监视器，不打断编辑。
+      if (String(message).includes("HyperFrames composition")) console.warn("[Kanvis] " + message);
+      else setError(message);
+    }
     finally { setPreviewing(false); }
   }
   useEffect(() => {
@@ -744,70 +984,44 @@ export function EditorShell() {
 
     // ── 样式类指令（颜色/字号） ────────────────────────────────────
     if (intent.kind === "set-color" && selectedLayerId) {
-      // TODO: color 属性暂不支持，需要通过 effects 实现
-      return fail("颜色调整暂不支持，请手动在属性面板调整。");
+      const layer = artifact.editableLayers.find((l) => l.id === selectedLayerId && !l.deleted);
+      if (layer && layer.allowedEdits.includes("textStyle")) {
+        const success = await commitLayer(layer.id, { textStyle: { ...(layer.textStyle ?? {}), color: intent.color } });
+        return success ? ok(`已将 ${layer.name ?? layer.id} 文字颜色改为 ${intent.color}。`) : fail("颜色修改失败。");
+      }
     }
     if (intent.kind === "set-font-size" && selectedLayerId) {
-      // TODO: fontSize 属性暂不支持，需要通过 effects 实现
-      return fail("字号调整暂不支持，请手动在属性面板调整。");
+      const layer = artifact.editableLayers.find((l) => l.id === selectedLayerId && !l.deleted);
+      if (layer && layer.allowedEdits.includes("textStyle")) {
+        const size = Math.max(12, Math.min(200, Math.round(intent.size)));
+        const success = await commitLayer(layer.id, { textStyle: { ...(layer.textStyle ?? {}), fontSize: size } });
+        return success ? ok(`已将 ${layer.name ?? layer.id} 字号设为 ${size}px。`) : fail("字号修改失败。");
+      }
     }
 
     // ── 音量控制 ────────────────────────────────────────────────────
     if (intent.kind === "set-volume" && selectedLayerId) {
-      // TODO: volume 属性暂不支持，需要通过 effects 实现
-      return fail("音量调整暂不支持，请手动在属性面板调整。");
+      return fail("音量调整请使用轨道控件或属性面板。");
     }
     if (intent.kind === "mute") {
-      // TODO: setTrackControl 未实现
-      return fail("静音功能暂未实现。");
+      setMuted(true);
+      return ok("已静音预览。");
     }
     if (intent.kind === "unmute") {
-      // TODO: setTrackControl 未实现
-      return fail("取消静音功能暂未实现。");
-    }
-
-    // ── 场景导航 ────────────────────────────────────────────────────
-    if (intent.kind === "next-scene" || intent.kind === "prev-scene" || intent.kind === "select-scene") {
-      // TODO: 场景导航功能暂未实现
-      return fail("场景导航功能暂未实现。");
-    }
-
-    // ── 字幕操作 ────────────────────────────────────────────────────
-    if (intent.kind === "set-caption-text") {
-      // Forward to Codex for caption text changes (requires knowing which caption)
-      if (isMcpSession()) {
-        try {
-          const { sendMessageToCodex } = await import("../api");
-          await sendMessageToCodex(text);
-          return info("已将字幕修改指令发送给 Codex。");
-        } catch { /* fall through */ }
-      }
-      return info("请先选中一条字幕，再使用「字幕改为：XXX」");
-    }
-    if (intent.kind === "set-caption-preset") {
-      if (isMcpSession()) {
-        try {
-          const { sendMessageToCodex } = await import("../api");
-          await sendMessageToCodex(text);
-          return info(`已请求将字幕样式设为 ${intent.preset}。`);
-        } catch { /* fall through */ }
-      }
-      return info(`字幕预设 ${intent.preset} 需要通过 Codex 执行。`);
+      setMuted(false);
+      return ok("已开启预览声音。");
     }
 
     // ── 导出/渲染 ──────────────────────────────────────────────────
-    if (intent.kind === "export" || intent.kind === "render") {
-      if (isMcpSession()) {
-        try {
-          const { sendMessageToCodex } = await import("../api");
-          await sendMessageToCodex(text);
-          return info(intent.kind === "export" ? "已向 Codex 发送导出请求。" : "已向 Codex 发送渲染请求。");
-        } catch { /* fall through */ }
-      }
-      return info("导出/渲染需要连接 Codex 会话。");
+    if ((intent.kind === "export" || intent.kind === "render") && isMcpSession()) {
+      try {
+        const { sendMessageToCodex } = await import("../api");
+        await sendMessageToCodex(text);
+        return info(intent.kind === "export" ? "已向 Codex 发送导出请求。" : "已向 Codex 发送渲染请求。");
+      } catch { /* fall through */ }
     }
 
-    // ── Fallback: forward to Codex MCP session if available ───────────
+    // ── Forward complex / natural-language edits to configured API Relay or Codex ─
     if (isMcpSession()) {
       try {
         const { sendMessageToCodex } = await import("../api");
@@ -817,7 +1031,117 @@ export function EditorShell() {
         return fail(`Codex 执行失败：${cause instanceof Error ? cause.message : "未知错误"}`);
       }
     }
-    return fail("无法解析该指令。试试：分割 / 播放 / 颜色红色 / 时长3秒 / 撤销 / 导出");
+
+    try {
+      const relayRes = await sendAIChat({
+        message: text,
+        currentFrame: currentFrameRef.current,
+        ...(selectedLayerId ? { selectedLayerId } : {}),
+        history: aiMessages.slice(-4).map((m) => ({ role: m.role, text: m.text })),
+      });
+      if (relayRes.needsConfig) {
+        setAiConfigOpen(true);
+        return info(relayRes.reply);
+      }
+      if (!relayRes.ok) {
+        return fail(relayRes.reply);
+      }
+      const maxFrames = Math.max(1, artifact.canvas?.durationFrames ?? 1);
+      // Editroom MCPDraft-style atomic batch: when an AI turn produces 2+ layer mutations
+      // (without interleaved undo/redo), commit them in one atomic batch = 1 Undo step.
+      const hasHistoryAction = relayRes.actions.some((a) => a.type === "undo" || a.type === "redo");
+      const batchOps: ArtifactBatchOperationClient[] = [];
+      if (!hasHistoryAction && !isMcpSession()) {
+        for (const act of relayRes.actions) {
+          if (act.type === "update_layer") {
+            batchOps.push({ type: "update_layer", layerId: act.layerId, patch: act.patch as EditableLayerPatch });
+          } else if (act.type === "split_layer") {
+            const frame = act.seconds !== undefined
+              ? Math.max(0, Math.min(maxFrames - 1, Math.round(act.seconds * fps)))
+              : currentFrameRef.current;
+            batchOps.push({ type: "split_layer", layerId: act.layerId, splitFrame: frame });
+          } else if (act.type === "delete_layer") {
+            batchOps.push({ type: "delete_layer", layerId: act.layerId });
+          }
+        }
+      }
+
+      if (batchOps.length >= 2) {
+        await commitQueue.current;
+        const current = resolvedRef.current;
+        if (current) {
+          const next = await applyArtifactBatch(current.artifact.editRevision, batchOps, relayRes.reply.slice(0, 120));
+          resolvedRef.current = next;
+          setResolved(next);
+          setError("");
+          const lastUpdated = [...batchOps].reverse().find((op) => op.type === "update_layer");
+          if (lastUpdated) {
+            setSelectedLayerIds([lastUpdated.layerId]);
+            window.dispatchEvent(new CustomEvent("kanvis:live-trace", {
+              detail: {
+                tag: "AI-RELAY-BATCH",
+                log: `${relayRes.reply}（已合并为单步可撤销事务 · ${batchOps.length} 项）`,
+                layerId: lastUpdated.layerId,
+                color: "#2DD4BF",
+              },
+            }));
+          }
+        }
+        for (const act of relayRes.actions) {
+          if (act.type === "seek") {
+            const targetFrame = Math.max(0, Math.min(maxFrames - 1, Math.round(act.seconds * fps)));
+            setPlaying(false);
+            setCurrentFrame(targetFrame);
+          } else if (act.type === "select_layer") {
+            setSelectedLayerIds([act.layerId]);
+          } else if (act.type === "play") {
+            setPlaying(true);
+          } else if (act.type === "pause") {
+            setPlaying(false);
+          }
+        }
+      } else {
+        for (const act of relayRes.actions) {
+          if (act.type === "seek") {
+            const targetFrame = Math.max(0, Math.min(maxFrames - 1, Math.round(act.seconds * fps)));
+            setPlaying(false);
+            setCurrentFrame(targetFrame);
+          } else if (act.type === "select_layer") {
+            setSelectedLayerIds([act.layerId]);
+          } else if (act.type === "update_layer") {
+            const saved = await commitLayer(act.layerId, act.patch);
+            if (saved) {
+              setSelectedLayerIds([act.layerId]);
+              window.dispatchEvent(new CustomEvent("kanvis:live-trace", {
+                detail: {
+                  tag: "AI-RELAY",
+                  log: relayRes.reply,
+                  layerId: act.layerId,
+                  color: "#2DD4BF",
+                },
+              }));
+            }
+          } else if (act.type === "split_layer") {
+            const frame = act.seconds !== undefined ? Math.max(0, Math.min(maxFrames - 1, Math.round(act.seconds * fps))) : currentFrameRef.current;
+            await splitLayer(act.layerId, frame);
+          } else if (act.type === "delete_layer") {
+            await deleteLayer(act.layerId);
+          } else if (act.type === "play") {
+            setPlaying(true);
+          } else if (act.type === "pause") {
+            setPlaying(false);
+          } else if (act.type === "undo") {
+            await history("undo");
+          } else if (act.type === "redo") {
+            await history("redo");
+          }
+        }
+      }
+      const metaTag = relayRes.model ? ` [${relayRes.model}${relayRes.latencyMs ? ` · ${relayRes.latencyMs}ms` : ""}]` : "";
+      return ok(`${relayRes.reply}${metaTag}`);
+    } catch (cause) {
+      return fail(`AI 中转站执行失败：${cause instanceof Error ? cause.message : "未知错误"}`);
+    }
   }
 
   async function sendAIMessage() {
@@ -864,17 +1188,87 @@ export function EditorShell() {
   // B12 修复:撤销/重做按钮要根据"待落盘 commit"动态判断。
   // 飞行中的 commit 落盘后会成为 history 的一条，所以飞行时按钮应当可点；
   // redo 在有 pending 时反而应该被禁用（redo 会把 pending 的状态搞乱）。
-  const canUndo = Boolean(artifact.history.length) || pendingCommits > 0;
-  const canRedo = Boolean(artifact.redoStack.length) && pendingCommits === 0;
+  const canUndo = Boolean(artifact.history.length || project.history.length) || pendingCommits > 0;
+  const canRedo = Boolean(artifact.redoStack.length || project.redoStack.length) && pendingCommits === 0;
 
   // ── Build grid template based on panel visibility ──────────────────
   const gridCols = !leftPanelVisible && !rightPanelVisible
     ? "0 minmax(0,1fr) 0"
     : !leftPanelVisible
-      ? "0 minmax(0,1fr) 300px"
+      ? "0 minmax(0,1fr) 336px"
       : !rightPanelVisible
-        ? "240px minmax(0,1fr) 0"
-        : "240px minmax(440px,1fr) 300px";
+        ? "minmax(0,278px) minmax(0,1fr) 0"
+        : "minmax(0,278px) minmax(460px,1fr) 336px";
+
+  const toggleReplayBuild = () => {
+    if (replayingBuild) {
+      stopReplayBuild(true);
+      return;
+    }
+    const fps = Math.max(1, artifact.canvas?.fps ?? 30);
+    const maxFrames = Math.max(1, artifact.canvas?.durationFrames ?? 900);
+    const ordered = [...artifact.editableLayers]
+      .filter((l) => !l.deleted)
+      .sort((a, b) => a.startFrame - b.startFrame);
+    if (!ordered.length) return;
+
+    if (!leftPanelVisible) toggleLeftPanel();
+    if (aiPanelOpen) toggleAIPanel();
+    setResourceTab("code");
+    setLiveAiFx(true);
+    setPlaying(false);
+    setCurrentFrame(0);
+
+    const revealed = new Set<string>(ordered.filter((l) => l.kind === "audio").map((l) => l.id));
+    setReplayRevealSet(new Set(revealed));
+    setReplayingBuild(true);
+
+    let lastTs = performance.now();
+    let floatFrame = 0;
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.08, Math.max(0, (now - lastTs) / 1000));
+      lastTs = now;
+      // Advance smoothly at replaySpeed (default 2x; minimum 3.5x effective build pace so 115s builds briskly!)
+      const pace = replaySpeedRef.current === 1 ? 2.2 : replaySpeedRef.current === 2 ? 4.2 : 7.5;
+      floatFrame += dt * fps * pace;
+      const nextFrame = Math.min(maxFrames - 1, Math.floor(floatFrame));
+      setCurrentFrame(nextFrame);
+
+      let newlyFired = false;
+      for (const item of ordered) {
+        if (revealed.has(item.id)) continue;
+        if (item.startFrame <= nextFrame) {
+          revealed.add(item.id);
+          if (!newlyFired) {
+            newlyFired = true;
+            setFreshLayerId(item.id);
+            setSelectedLayerIds([item.id]);
+            const color = item.kind === "caption" ? "#FACC15" : item.kind === "video" ? "#38BDF8" : item.kind === "motion-graphic" ? "#A855F7" : "#0EA5E9";
+            window.dispatchEvent(new CustomEvent("kanvis:live-trace", {
+              detail: {
+                tag: item.kind.toUpperCase(),
+                log: item.name ?? item.text ?? item.id,
+                layerId: item.id,
+                color,
+              },
+            }));
+          }
+        }
+      }
+      if (newlyFired) {
+        setReplayRevealSet(new Set(revealed));
+      }
+
+      if (nextFrame >= maxFrames - 1) {
+        stopReplayBuild(true);
+        return;
+      }
+      replayRafRef.current = requestAnimationFrame(tick);
+    };
+
+    replayRafRef.current = requestAnimationFrame(tick);
+  };
 
   return (
     <main className={`artifact-workbench ${visibleLayers.length ? "has-layer-editor" : ""} ${leftPanelVisible ? "" : "left-collapsed"} ${rightPanelVisible ? "" : "right-collapsed"}`} style={{ gridTemplateColumns: gridCols }}>
@@ -919,15 +1313,36 @@ export function EditorShell() {
                 onCommit={commitLayer}
               />
             ) : null}
+            {resourceTab === "code" ? (
+              <AICodeStreamPanel
+                artifact={artifact}
+                currentFrame={currentFrame}
+                replaying={replayingBuild}
+                replaySpeed={replaySpeed}
+                revealedCount={replayRevealSet ? replayRevealSet.size : visibleLayers.length}
+                onToggleReplay={toggleReplayBuild}
+                onChangeSpeed={setReplaySpeed}
+                onSelectStep={(layerId, startFrame) => {
+                  if (replayingBuild) stopReplayBuild(false);
+                  setPlaying(false);
+                  setCurrentFrame(startFrame);
+                  setSelectedLayerIds([layerId]);
+                  setInspectorMode("layer");
+                }}
+                onOpenFullscreenShowcase={() => {
+                  if (replayingBuild) stopReplayBuild(false);
+                  setShowcaseOpen(true);
+                }}
+              />
+            ) : null}
           </div>
           {/* Project info at bottom of resource panel */}
           <div className="resource-footer">
             <div className="resource-project-info">
-              <FileVideo size={13} />
-              <span>{artifact.artifactId}</span>
-              <em className={`artifact-status status-${artifact.status}`}>{artifact.status === "failed" || hasStaleOutput ? <CircleAlert size={9} /> : <Check size={9} />}{displayStatus}</em>
+              <span className={`status-dot-mini ${artifact.status === "failed" ? "err" : "ok"}`} />
+              <span title={artifact.artifactId}>{artifact.artifactId}</span>
             </div>
-            <button aria-label="刷新视频项目" className="resource-refresh" onClick={() => void refresh()} type="button"><RefreshCw size={12} /></button>
+            <button aria-label="刷新视频项目" className="resource-refresh" onClick={() => void refresh()} title="刷新工程" type="button"><RefreshCw size={13} /></button>
           </div>
         </aside>
       ) : null}
@@ -935,18 +1350,40 @@ export function EditorShell() {
       {/* ── Center: Preview + Playback ──────────────────────────────── */}
       <section className="artifact-preview-column">
         <div className="artifact-preview-toolbar">
-          <div>
-            <strong>视频预览</strong>
-            <small>{artifact.engine} · {artifact.compositionId ?? "等待 composition"}</small>
+          <div className="preview-toolbar-title">
+            <strong>实时监视器</strong>
+            <small>{artifact.engine.toUpperCase()} · {artifact.canvas?.width ?? 1920}×{artifact.canvas?.height ?? 1080} · {artifact.canvas?.fps ?? 30}fps</small>
           </div>
           <div className="preview-toolbar-actions">
             {/* Merged undo/redo — unified history */}
-            <button aria-label="撤销" disabled={!canUndo} onClick={() => void history("undo")} title="撤销 (Ctrl+Z)" type="button"><Undo2 size={14} /></button>
-            <button aria-label="重做" disabled={!canRedo} onClick={() => void history("redo")} title="重做 (Ctrl+Shift+Z)" type="button"><Redo2 size={14} /></button>
+            <button aria-label="撤销" className="icon-btn" disabled={!canUndo} onClick={() => void history("undo")} title="撤销 (Ctrl+Z)" type="button"><Undo2 size={15} /></button>
+            <button aria-label="重做" className="icon-btn" disabled={!canRedo} onClick={() => void history("redo")} title="重做 (Ctrl+Shift+Z)" type="button"><Redo2 size={15} /></button>
             <span className="toolbar-divider" />
-            <button aria-label="键盘快捷键" className="shortcut-help-btn" onClick={() => setShowShortcuts((v) => !v)} title="快捷键" type="button"><SlidersHorizontal size={13} /></button>
+            <button aria-label="键盘快捷键" className="icon-btn shortcut-help-btn" onClick={() => setShowShortcuts((v) => !v)} title="键盘快捷键" type="button"><SlidersHorizontal size={14} /></button>
+            <button
+              className={`toolbar-pill-btn replay-btn ${replayingBuild ? "active" : ""}`}
+              onClick={toggleReplayBuild}
+              title="从左侧 AI 代码流逐行编译生成下方真实多轨时间线（随时可接管精修）"
+              type="button"
+            >
+              {replayingBuild ? <><Pause size={13} /> 停止回放</> : <><Play size={13} /> 代码建轨回放</>}
+            </button>
+            <button
+              className="toolbar-pill-btn showcase-btn"
+              onClick={() => {
+                if (replayingBuild) stopReplayBuild(false);
+                setShowcaseOpen(true);
+              }}
+              title="打开教程成片演示：代码建轨实时预览，可导出动画 MP4"
+              type="button"
+            >
+              <span className="showcase-btn-film" aria-hidden="true">
+                <img alt="" src="/media/demo-poster.jpg" />
+                {videoSrc ? <video muted playsInline preload="metadata" src={`${videoSrc}#t=8`} /> : null}
+              </span>
+              全屏演示导出
+            </button>
           </div>
-          <span className="preview-status-badge">{displayStatus}</span>
         </div>
         <div className="artifact-preview-well">
           {visibleLayers.length ? <ArtifactCanvas artifact={artifact} assets={project.assets} videoSrc={videoSrc} previewUrl={previewUrl} selectedLayerId={selectedLayerId} selectedLayerIds={selectedLayerIds} onSelect={(id) => setSelectedLayerIds(id ? [id] : [])} onSelectMany={setSelectedLayerIds} onCommit={commitLayer} currentFrame={currentFrame} playing={playing} previewDraft={previewDraft} captions={project.captions} onCaptionCommit={commitCaption} onTimeChange={setCurrentFrame} onPlayingChange={setPlaying} hoverPreviewFrame={hoverPreviewFrame} /> : videoSrc ? <video controls preload="metadata" src={videoSrc} /> : (
@@ -995,14 +1432,30 @@ export function EditorShell() {
           artifact={artifact}
           selectedLayerIds={selectedLayerIds}
           currentFrame={currentFrame}
-          onSelectLayers={setSelectedLayerIds}
-          onSeek={(frame) => { setPlaying(false); setCurrentFrame(frame); }}
+          onSelectLayers={(ids) => {
+            if (replayingBuild) stopReplayBuild(false);
+            setSelectedLayerIds(ids);
+          }}
+          onSeek={(frame) => {
+            if (replayingBuild) stopReplayBuild(false);
+            setPlaying(false);
+            setCurrentFrame(frame);
+          }}
           onCommit={commitLayer}
           onSplit={splitLayer}
           onDelete={deleteLayer}
           playing={playing}
           onPlayingChange={setPlaying}
           onHoverPreview={onHoverPreview}
+          replayRevealSet={replayRevealSet}
+          freshLayerId={freshLayerId}
+          markers={markers}
+          onToggleMarker={(frame) => void toggleMarkerAtFrame(frame)}
+          onRemoveMarker={(id) => void removeMarkerById(id)}
+          onToggleDisable={(id) => void toggleDisableSelected(id)}
+          onCopyAttributes={(id) => handleCopyAttributes(id)}
+          onOpenPasteAttributes={() => setPasteAttrsOpen(true)}
+          canPasteAttributes={Boolean(copiedAttrs)}
         />
       ) : null}
 
@@ -1017,14 +1470,58 @@ export function EditorShell() {
           onQuickCommand={(cmd) => void runQuickCommand(cmd)}
           onClear={() => clearAIMessages()}
           onClose={() => toggleAIPanel()}
+          onOpenConfig={() => setAiConfigOpen(true)}
+          relayReady={Boolean(aiRelayConfig?.baseUrl && aiRelayConfig?.hasApiKey && aiRelayConfig?.model)}
+          {...(aiRelayConfig?.model ? { relayModel: aiRelayConfig.model } : {})}
+          {...(selectedLayerId ? { selectedLayerId } : {})}
           {...(selectedLayer?.name ? { selectedLayerName: selectedLayer.name } : {})}
-          sessionLabel={isMcpSession() ? "Codex 联动" : "本地指令"}
+          currentTimeSec={currentFrame / Math.max(1, artifact.canvas?.fps ?? 30)}
+          {...(markers.length ? (() => {
+            const fps = Math.max(1, artifact.canvas?.fps ?? 30);
+            const closest = [...markers].sort((a, b) => Math.abs(a.frame - currentFrame) - Math.abs(b.frame - currentFrame))[0]!;
+            return { latestMarker: { ...(closest.name ? { name: closest.name } : {}), timeSec: closest.frame / fps } };
+          })() : {})}
+          sessionLabel={isMcpSession() ? "Codex 联动" : aiRelayConfig?.hasApiKey ? "中转站 AI" : "本地指令"}
           hasSelection={selectedLayerIds.length > 0}
         />
       ) : null}
 
+      <PasteAttrsDialog
+        copied={pasteAttrsOpen ? copiedAttrs : null}
+        targetCount={selectedLayerIds.length}
+        onCancel={() => setPasteAttrsOpen(false)}
+        onPaste={(groups) => void handlePasteAttributes(groups)}
+      />
+
+      <AIConfigModal
+        open={aiConfigOpen}
+        initialConfig={aiRelayConfig}
+        onClose={() => setAiConfigOpen(false)}
+        onSaved={(saved) => {
+          setAiRelayConfig(saved);
+          window.dispatchEvent(new Event("kanvis:ai-config-changed"));
+          pushToast(`已启用模型中转站：${saved.model}`, "success");
+        }}
+      />
+
       {/* ── Operation Toast Notifications ──────────────────────────── */}
       <OperationToast />
+
+      {/* ── Live AI Edit Reactive FX & Full Showcase Modal ─────────── */}
+      <LiveAIEditFX active={liveAiFx && !showcaseOpen} triggerKey={artifact.editRevision + project.revision} label={artifact.artifactId} />
+      <AIShowcaseModal
+        open={showcaseOpen}
+        onClose={() => setShowcaseOpen(false)}
+        artifact={artifact}
+        fallbackVideoSrc={videoSrc ?? ""}
+        onHandoverToManual={(layerId, frame) => {
+          setPlaying(false);
+          setCurrentFrame(frame);
+          setSelectedLayerIds(layerId ? [layerId] : []);
+          setInspectorMode("layer");
+          pushToast(`已接管真实图层，可直接在画布与时间线精修`, "success");
+        }}
+      />
 
       {/* ── Shortcut Help Overlay ───────────────────────────────────── */}
       {showShortcuts ? (
@@ -1058,6 +1555,7 @@ export function EditorShell() {
 
 function MediaPanel({ artifact, onAddLayer }: { artifact: VisualArtifact; onAddLayer: (layer: Record<string, unknown>) => Promise<boolean> }) {
   const project = useEditorStore((state) => state.project);
+  const connection = useEditorStore((state) => state.connection);
   const refreshProject = useEditorStore((state) => state.load);
   const pushToast = useEditorStore((state) => state.pushToast);
   const commitProject = useEditorStore((state) => state.commit);
@@ -1082,7 +1580,7 @@ function MediaPanel({ artifact, onAddLayer }: { artifact: VisualArtifact; onAddL
         name: result.asset.name,
         kind,
         startFrame: 0,
-        durationFrames: kind === "image" ? Math.min(canvas.durationFrames, canvas.fps * 5) : canvas.durationFrames,
+        durationFrames: Math.min(canvas.durationFrames, kind === "image" ? canvas.fps * 5 : Math.max(1, Math.round((result.asset.durationMs ?? canvas.durationFrames / canvas.fps * 1000) / 1000 * canvas.fps))),
         x: 0,
         y: 0,
         width: fullCanvas ? canvas.width : canvas.width,
@@ -1103,9 +1601,9 @@ function MediaPanel({ artifact, onAddLayer }: { artifact: VisualArtifact; onAddL
   }
 
   async function importSrt(file: File) {
+    setUploading(true);
     try {
-      const sceneId = project.scenes[0]?.id ?? project.captions[0]?.sceneId;
-      if (!sceneId) throw new Error("项目还没有可承载字幕的场景");
+      const sceneId = project.scenes[0]?.id ?? project.captions[0]?.sceneId ?? artifact.compositionId ?? artifact.artifactId;
       const captions = parseSrt(await file.text(), sceneId);
       const existingIds = new Set(project.captions.map((caption) => caption.id));
       const operations = captions.map((caption, index): ProjectOperation => {
@@ -1116,38 +1614,47 @@ function MediaPanel({ artifact, onAddLayer }: { artifact: VisualArtifact; onAddL
         return { type: "caption.restore", captionId: id, caption: next, index: project.captions.length + index };
       });
       const saved = await commitProject(operations, `导入字幕：${file.name}`);
+      if (saved) await refreshProject(true);
+      if (saved && !artifact.editableLayers.some(layer => !layer.deleted && layer.kind === "caption")) {
+        await onAddLayer({id: `caption-track-${Date.now().toString(36)}`, name: "导入字幕", kind: "caption", startFrame: 0, durationFrames: canvas.durationFrames, x: Math.round(canvas.width * .1), y: Math.round(canvas.height * .83), width: Math.round(canvas.width * .8), height: Math.round(canvas.height * .12), rotation: 0, opacity: 1, visible: true, locked: false});
+      }
       pushToast(saved ? `已导入 ${captions.length} 条字幕` : "字幕导入失败", saved ? "success" : "error");
     } catch (error) { pushToast(error instanceof Error ? error.message : "字幕导入失败", "error"); }
-    finally { if (srtInputRef.current) srtInputRef.current.value = ""; }
+    finally {
+      setUploading(false);
+      if (srtInputRef.current) srtInputRef.current.value = "";
+    }
   }
 
   return (
-    <div className="resource-section">
-      <div className="resource-section-header"><span>项目素材</span><small>{project.assets.length} 个素材</small></div>
-      <div className="resource-import-actions">
-        <button disabled={uploading} onClick={() => videoInputRef.current?.click()} type="button"><Upload size={14} />{uploading ? "导入中…" : "导入视频"}</button>
-        <button disabled={uploading} onClick={() => otherInputRef.current?.click()} type="button">图片 / 音频</button>
-        <button disabled={uploading} onClick={() => srtInputRef.current?.click()} type="button"><Captions size={14} />导入 SRT</button>
+    <div className="resource-section media-pool">
+      <div className="media-pool-bar">
+        <span>素材</span>
+        <small>{project.assets.length}</small>
+        <span className="media-pool-gap" />
+        <button disabled={uploading || connection !== "connected"} onClick={() => videoInputRef.current?.click()} title="导入视频" type="button"><Upload size={15} /></button>
+        <button disabled={uploading || connection !== "connected"} onClick={() => otherInputRef.current?.click()} title="导入图片或音频" type="button"><Image size={15} /></button>
+        <button disabled={uploading || connection !== "connected"} onClick={() => srtInputRef.current?.click()} title="导入 SRT 字幕" type="button"><Captions size={15} /></button>
         <input accept="video/mp4,video/quicktime,video/webm,.m4v" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void importAsset(file); }} ref={videoInputRef} type="file" />
         <input accept="image/png,image/jpeg,image/webp,image/gif,audio/*" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void importAsset(file); }} ref={otherInputRef} type="file" />
         <input accept=".srt,application/x-subrip,text/plain" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void importSrt(file); }} ref={srtInputRef} type="file" />
       </div>
-      {project.assets.length ? project.assets.map((asset) => (
-        <div className="resource-media-item" key={asset.id}>
-          <span className="resource-media-icon">{asset.kind === "video" ? <FileVideo size={15} /> : asset.kind === "audio" ? <Library size={15} /> : <Folder size={15} />}</span>
-          <div className="resource-media-info"><strong>{asset.name}</strong><small>{asset.kind}</small></div>
-          <button className="resource-media-add" onClick={() => void onAddLayer({ id: `layer-${asset.id}-${Date.now()}`, assetId: asset.id, name: asset.name, kind: asset.kind, startFrame: 0, durationFrames: asset.kind === "image" ? Math.min(canvas.durationFrames, canvas.fps * 5) : canvas.durationFrames, x: 0, y: 0, width: canvas.width, height: asset.kind === "audio" ? 80 : canvas.height, rotation: 0, opacity: 1, visible: true, locked: false })} title="添加到时间线" type="button">+</button>
+      {project.assets.length ? <div className="library-list">{project.assets.map((asset) => {
+        const kindLabel = asset.kind === "video" ? "视频" : asset.kind === "audio" ? "音频" : "图片";
+        const seconds = asset.durationMs ? Math.round(asset.durationMs / 1000) : 0;
+        const clock = seconds ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}` : "";
+        return <div className="library-row" key={asset.id}>
+          <span className={`library-mark is-${asset.kind}`} aria-hidden="true">{asset.kind === "video" ? <FileVideo size={15} /> : asset.kind === "audio" ? <Library size={15} /> : <Image size={15} />}</span>
+          <span className="library-copy"><strong>{asset.name}</strong><small>{clock ? `${kindLabel} · ${clock}` : kindLabel}</small></span>
+          <button className="library-add" onClick={() => void onAddLayer({ id: `layer-${asset.id}-${Date.now()}`, assetId: asset.id, name: asset.name, kind: asset.kind, startFrame: 0, durationFrames: asset.kind === "image" ? Math.min(canvas.durationFrames, canvas.fps * 5) : canvas.durationFrames, x: 0, y: 0, width: canvas.width, height: asset.kind === "audio" ? 80 : canvas.height, rotation: 0, opacity: 1, visible: true, locked: false })} type="button"><Plus size={14} /><span>添加</span></button>
+        </div>;
+      })}</div> : <div className="resource-empty"><span>还没有素材</span><small>从右上角导入视频、图片或字幕</small></div>}
+      {outputs.length ? <><div className="library-group-label"><span>导出</span><small>{outputs.length}</small></div><div className="library-list">{outputs.map((output, index) => (
+        <div className="library-row is-quiet" key={`${output.kind}-${index}`}>
+          <span className="library-mark" aria-hidden="true">{output.kind === "captions" ? <Captions size={15} /> : output.kind === "video" ? <FileVideo size={15} /> : <Folder size={15} />}</span>
+          <span className="library-copy"><strong>{output.relativePath.split(/[\\/]/).at(-1)}</strong><small>已导出</small></span>
         </div>
-      )) : <div className="resource-empty"><span>还没有素材</span><small>点击“导入视频”开始剪辑</small></div>}
-      {outputs.length ? <><div className="resource-section-header resource-output-heading"><span>导出文件</span><small>{outputs.length}</small></div>{outputs.map((output, index) => (
-        <div className="resource-media-item" key={`${output.kind}-${index}`}>
-          <span className="resource-media-icon">{output.kind === "captions" ? <Captions size={15} /> : output.kind === "video" ? <FileVideo size={15} /> : <Folder size={15} />}</span>
-          <div className="resource-media-info">
-            <strong>{output.relativePath.split(/[\\/]/).at(-1)}</strong>
-            <small>{output.kind}</small>
-          </div>
-        </div>
-      ))}</> : null}
+      ))}</div></> : null}
     </div>
   );
 }
@@ -1361,7 +1868,7 @@ function EffectsPanel({ artifact, currentFrame, onAddLayer, onInsertComplete, on
       setImportResult(`当前${layout === "portrait" ? "竖屏" : "横屏"}画布不支持「${item.name}」`);
       return;
     }
-    const existingEffectCount = artifact.editableLayers.filter((l) => !l.deleted && !["caption", "video", "audio", "image"].includes(l.kind)).length;
+    const componentHeight = Math.round(height * (["text", "brand"].includes(item.category) ? .22 : .5));
     const canvasDuration = artifact.canvas?.durationFrames ?? Math.round(fps * 30);
     const startFrame = Math.max(0, Math.min(currentFrame, canvasDuration - 1));
     const requestedDuration = item.durationFrames ?? Math.round(fps * 3);
@@ -1380,9 +1887,9 @@ function EffectsPanel({ artifact, currentFrame, onAddLayer, onInsertComplete, on
       startFrame,
       durationFrames,
       x: isScene ? 0 : Math.round(width * 0.15),
-      y: isScene ? 0 : Math.round(height * (0.15 + existingEffectCount * 0.12)),
+      y: isScene ? 0 : Math.round((height - componentHeight) / 2),
       width: isScene ? width : Math.round(width * 0.7),
-      height: isScene ? height : Math.round(height * 0.18),
+      height: isScene ? height : componentHeight,
       rotation: 0,
       opacity: 1,
       visible: true,
@@ -1475,6 +1982,14 @@ function EffectsPanel({ artifact, currentFrame, onAddLayer, onInsertComplete, on
 
   const visibleSceneCount = MOTION_CATALOG.filter((item) => item.source === "external-motion-pack" && item.layouts?.includes(layout)).length;
   const visibleCatalogItems = categories.flatMap(([, items]) => items);
+  const catalogCategoryOptions = useMemo(() => {
+    const seen = new Set<string>();
+    for (const item of MOTION_CATALOG) {
+      if (item.source === "external-motion-pack" && !item.layouts?.includes(layout)) continue;
+      seen.add(item.category);
+    }
+    return [...seen];
+  }, [layout]);
   const previewItem = visibleCatalogItems.find((item) => item.id === catalogPreviewId) ?? visibleCatalogItems[0] ?? MOTION_CATALOG[0];
 
   useEffect(() => {
@@ -1487,6 +2002,8 @@ function EffectsPanel({ artifact, currentFrame, onAddLayer, onInsertComplete, on
         <span>智能动效场景</span>
         <small>{visibleSceneCount} 个 · {layout === "portrait" ? "竖屏" : "横屏"}</small>
       </div>
+      <details className="effect-advanced-tools">
+      <summary>导入工程与 AI 编排</summary>
       <button className={`composition-check ${qualityIssues.length ? "has-issues" : "ok"}`} onClick={() => setShowQualityIssues((value) => !value)} type="button">
         <Check size={14} /><span><strong>工程体检</strong><small>{qualityIssues.length ? `${qualityIssues.length} 项需要处理` : "当前未发现阻断问题"}</small></span>
       </button>
@@ -1549,7 +2066,10 @@ function EffectsPanel({ artifact, currentFrame, onAddLayer, onInsertComplete, on
         <small>目录版本 {MOTION_SCENE_PACK_VERSION}。独立场景可直接使用；组合场景会保留前后接续约束。</small>
       </div>
 
-      <section className="overlay-editing-collections" aria-label="按剪辑任务选择特效组件">
+      </details>
+      <details className="overlay-editing-collections">
+        <summary>按剪辑用途浏览</summary>
+      <section aria-label="按剪辑任务选择特效组件">
         <div className="resource-section-header">
           <span>按剪辑任务选组件</span>
           <small>可编辑原生组件</small>
@@ -1568,7 +2088,7 @@ function EffectsPanel({ artifact, currentFrame, onAddLayer, onInsertComplete, on
                   aria-label={`预览 ${item.name}`}
                   className={previewItem?.id === item.id ? "is-selected" : ""}
                   key={item.id}
-                  onClick={() => setCatalogPreviewId(item.id)}
+                  onClick={() => { setCatalogSearch(""); setCatalogCategory("all"); setCatalogPreviewId(item.id); }}
                   type="button"
                 >
                   <span dangerouslySetInnerHTML={{ __html: renderMotionComponentSvg({ componentId: item.id, props: item.defaultProps, frame: 18, width: 180, height: 90 }) }} />
@@ -1580,56 +2100,35 @@ function EffectsPanel({ artifact, currentFrame, onAddLayer, onInsertComplete, on
         </div>
       </section>
 
-      <div className="resource-section-header"><span>动效目录</span><small>{MOTION_CATALOG.length} 个</small></div>
-      <div className="effect-catalog-filters">
-        <input className="effect-catalog-search" aria-label="搜索动效组件" onChange={(event) => setCatalogSearch(event.target.value)} placeholder="搜索名称、场景、组件 ID…" value={catalogSearch} />
-        <select aria-label="筛选动效分类" onChange={(event) => setCatalogCategory(event.target.value)} value={catalogCategory}>
-          <option value="all">全部分类</option>
-          {[...new Set(MOTION_CATALOG.filter((item) => item.source !== "external-motion-pack" || item.layouts?.includes(layout)).map((item) => item.category))].map((category) => <option key={category} value={category}>{categoryLabels[category] ?? category}</option>)}
-        </select>
+      </details>
+      <div className="library-head">
+        <label className="library-search">
+          <Search size={14} />
+          <input aria-label="搜索动效组件" onChange={(event) => setCatalogSearch(event.target.value)} placeholder={`搜索 ${visibleCatalogItems.length} 个特效`} value={catalogSearch} />
+        </label>
+        <div className="library-chips" role="tablist" aria-label="筛选动效分类">
+          <button className={catalogCategory === "all" ? "is-on" : ""} onClick={() => setCatalogCategory("all")} type="button">全部</button>
+          {catalogCategoryOptions.map((category) => <button className={catalogCategory === category ? "is-on" : ""} key={category} onClick={() => setCatalogCategory(category)} type="button">{categoryLabels[category] ?? category}</button>)}
+        </div>
       </div>
-      {previewItem ? <section className="effect-showcase" aria-label="动效示例预览">
-        <MotionShowcaseStage category={previewItem.category} componentId={previewItem.id} defaultProps={previewItem.defaultProps} durationFrames={previewItem.durationFrames ?? 90} />
-        <div className="effect-showcase-heading">
-          <span><small>{categoryLabels[previewItem.category] ?? previewItem.category}</small><strong>{previewItem.name}</strong></span>
-          <span className="effect-showcase-badge">示例</span>
-        </div>
-        <p>{previewItem.description}</p>
-        <div className="effect-showcase-tags">
-          <span>{((previewItem.durationFrames ?? 90) / 30).toFixed(1)} 秒</span>
-          <span>{Object.keys(previewItem.propsSchema).length} 个可调参数</span>
-          <span>16:9 横屏演示</span>
-          <span>{previewItem.layouts?.length ? `工程适配：${previewItem.layouts.map((value) => value === "portrait" ? "竖屏" : "横屏").join(" / ")}` : "工程适配：全画幅"}</span>
-          <span>{previewItem.source === "external-motion-pack" ? "场景组件" : "原生组件"}</span>
-        </div>
-        <button className="effect-showcase-add" onClick={() => void addCatalogComponent(previewItem.id)} type="button">＋ 加入当前时间线</button>
-      </section> : null}
+      {importResult ? <p className="library-toast">{importResult}</p> : null}
       <div className="effects-catalog">
-        {!categories.length ? <small className="effect-catalog-empty">没有匹配的动效组件。</small> : null}
+        {!categories.length ? <small className="effect-catalog-empty">没有匹配的动效。</small> : null}
         {categories.map(([category, items]) => (
-          <div className="effect-category" key={category}>
-            <div className="effect-category-label"><span>{categoryLabels[category] ?? category}</span><small>{items.length}</small></div>
-            <div className="effect-category-grid">
-              {items.map((item) => (
-                <article
-                  key={item.id}
-                  className={`effect-catalog-card ${previewItem?.id === item.id ? "is-selected" : ""}`}
-                  title={`${item.name} — ${item.description}`}
-                >
-                  <button className="effect-catalog-select" onClick={() => setCatalogPreviewId(item.id)} type="button">
-                    <span className={`effect-catalog-demo demo-${item.category}`} aria-hidden="true" dangerouslySetInnerHTML={{ __html: renderMotionComponentSvg({ componentId: item.id, props: item.defaultProps, frame: 18, width: 320, height: 150 }) }} />
-                    <span className="effect-catalog-name">{item.name}</span>
-                    <span className="effect-catalog-desc">{item.description}</span>
-                    <span className="effect-catalog-meta">{((item.durationFrames ?? 90) / 30).toFixed(1)}s · {Object.keys(item.propsSchema).length} 参数</span>
-                  </button>
-                  <div className="effect-catalog-actions">
-                    {item.source === "external-motion-pack" ? <span className={`effect-catalog-status ${item.statusByLayout?.[layout] ?? "candidate"}`}>{item.statusByLayout?.[layout] === "stable" ? "稳定" : "候选"}{item.entryMode !== "independent" ? " · 组合" : ""}</span> : <span className="effect-catalog-status stable">原生</span>}
-                    <button aria-label={`加入 ${item.name}`} onClick={() => void addCatalogComponent(item.id)} type="button">＋</button>
-                  </div>
-                </article>
-              ))}
+          <section className="library-group" key={category}>
+            <div className="library-group-label"><span>{categoryLabels[category] ?? category}</span><small>{items.length}</small></div>
+            <div className="library-list">
+              {items.map((item) => {
+                const group = categoryLabels[item.category] ?? item.category;
+                const title = item.name.startsWith(`${group} · `) ? item.name.slice(group.length + 3) : item.name;
+                const seconds = ((item.durationFrames ?? 90) / 30).toFixed(1).replace(/\.0$/, "");
+                return <div className="library-row is-effect" key={item.id} title={item.description}>
+                  <span className="library-copy"><strong>{title}</strong><small>{seconds} 秒</small></span>
+                  <button aria-label={`加入 ${item.name}`} className="library-add" onClick={() => void addCatalogComponent(item.id)} type="button"><Plus size={14} /><span>添加</span></button>
+                </div>;
+              })}
             </div>
-          </div>
+          </section>
         ))}
       </div>
     </div>
@@ -1639,7 +2138,15 @@ function EffectsPanel({ artifact, currentFrame, onAddLayer, onInsertComplete, on
 function TemplatesPanel({ artifact, onAddLayer }: { artifact: VisualArtifact; onAddLayer: (layer: Record<string, unknown>) => Promise<boolean> }) {
   const pushToast = useEditorStore((state) => state.pushToast);
   const canvas = artifact.canvas ?? { width: 1080, height: 1920, fps: 30, durationFrames: 900 };
-  const templates = [
+  const [flagshipPreviewId, setFlagshipPreviewId] = useState(FLAGSHIP_50_LENSES[0]?.id ?? "DollyZoom");
+  const previewLens = FLAGSHIP_50_LENSES.find((lens) => lens.id === flagshipPreviewId) ?? FLAGSHIP_50_LENSES[0];
+  const previewCatalogItem = previewLens ? MOTION_CATALOG.find((item) => item.id === previewLens.id) : undefined;
+  const comboTemplates = [
+    { id: "flagship-all", name: "🔥 七大类旗舰运镜全览", description: "人物身后大字 + 无限画布 + 急推高亮 + 3D翻牌 + 印章微震 + 液态玻璃 + 路径流", components: ["TextBehindSubject", "SpatialCamera", "PunchZoomHighlight", "CardFlip3D", "StampSlamShake", "LiquidGlassCard", "TrimPathFlow"] },
+    { id: "flagship-camera", name: "🎬 运镜与空间转场套件", description: "无限画布运镜 + 重点急推高亮 + 甩镜动态模糊", components: ["SpatialCamera", "PunchZoomHighlight", "WhipPanBlur"] },
+    { id: "flagship-glass", name: "✨ 人物合成与液态玻璃", description: "人物身后大字 + 聚光压暗聚焦 + 液态玻璃指标卡", components: ["TextBehindSubject", "SpotlightDim", "LiquidGlassCard"] },
+    { id: "flagship-impact", name: "💥 反转揭晓与冲击节奏", description: "3D双面翻牌 + 印章砸下微震 + 荧光笔划过高亮", components: ["CardFlip3D", "StampSlamShake", "HighlighterSwipe"] },
+    { id: "flagship-flow", name: "🧩 教程框选与路径流程", description: "截图局部框选 + 路径描绘数据流 + 白纸反差卡 + UI拟音轨", components: ["ScreenZoomCallout", "TrimPathFlow", "PaperContrastCard", "SfxBeatTrack"] },
     { id: "knowledge", name: "知识口播", description: "章节标题 + 核心数字 + 金句收尾", components: ["TitleReveal", "MetricFocus", "QuoteLockup"] },
     { id: "business", name: "商业分析", description: "人物条 + 左右对比 + 要点列表", components: ["LowerThird", "CompareSplit", "BulletStack"] },
     { id: "fast", name: "高能快剪", description: "关键词 + 计数器 + CTA", components: ["KeywordBurst", "CounterTicker", "EndLockup"] },
@@ -1654,32 +2161,116 @@ function TemplatesPanel({ artifact, onAddLayer }: { artifact: VisualArtifact; on
     { id: "contrast", name: "观点对冲", description: "标题 + 左右对比 + 结论", components: ["TitleReveal", "CompareSplit", "EndLockup"] },
     { id: "caption", name: "字幕强调", description: "人物条 + 口播高亮 + 关键词", components: ["LowerThird", "CaptionHighlight", "KeywordBurst"] },
   ];
-  async function applyTemplate(template: typeof templates[number]) {
+
+  async function addSingleTemplate(componentId: string, label: string) {
+    const item = MOTION_CATALOG.find((entry) => entry.id === componentId);
+    if (!item) {
+      pushToast(`未找到模板组件：${componentId}`, "error");
+      return;
+    }
+    const duration = item.durationFrames ?? canvas.fps * 3;
+    const startFrame = Math.min(artifact.editableLayers.filter((layer) => !layer.deleted).length * Math.round(canvas.fps * 1.5), Math.max(0, canvas.durationFrames - duration));
+    const isLandscape = canvas.width > canvas.height;
+    const boxW = isLandscape ? (componentId === "TextBehindSubject" ? 1360 : 780) : Math.round(canvas.width * .76);
+    const boxH = isLandscape ? (componentId === "TextBehindSubject" ? 320 : 340) : Math.round(canvas.height * .16);
+    const boxX = isLandscape ? (componentId === "TextBehindSubject" ? 280 : 70) : Math.round(canvas.width * .12);
+    const boxY = isLandscape ? (componentId === "TextBehindSubject" ? 70 : 180) : Math.round(canvas.height * .18);
+    const motionProps = {
+      ...item.defaultProps,
+      ...(FLAGSHIP_50_LENSES.find((lens) => lens.id === componentId)?.props ?? {}),
+    };
+    const ok = await onAddLayer({
+      id: `template-flagship-${componentId.toLowerCase()}-${Date.now().toString(36)}`,
+      name: item.name,
+      kind: "motion-component",
+      text: String(motionProps.title ?? item.name),
+      startFrame,
+      durationFrames: Math.min(duration, canvas.durationFrames - startFrame),
+      x: boxX,
+      y: boxY,
+      width: boxW,
+      height: boxH,
+      rotation: 0,
+      opacity: 1,
+      visible: true,
+      locked: false,
+      componentId,
+      motionProps,
+      backgroundOpacity: .9,
+    });
+    pushToast(ok ? `已加入可编辑模板：${label}` : `加入失败：${label}`, ok ? "success" : "error");
+  }
+
+  async function applyTemplate(template: typeof comboTemplates[number]) {
     let added = 0;
     for (const [index, componentId] of template.components.entries()) {
       const item = MOTION_CATALOG.find((entry) => entry.id === componentId);
       if (!item) continue;
       const duration = item.durationFrames ?? canvas.fps * 3;
       const startFrame = Math.min(index * canvas.fps * 4, Math.max(0, canvas.durationFrames - duration));
+      const isLandscape = canvas.width > canvas.height;
+      const boxW = isLandscape ? (componentId === "TextBehindSubject" ? 1360 : 780) : Math.round(canvas.width * .76);
+      const boxH = isLandscape ? (componentId === "TextBehindSubject" ? 320 : 340) : Math.round(canvas.height * .16);
+      const boxX = isLandscape ? (componentId === "TextBehindSubject" ? 280 : (index % 2 === 0 ? 70 : 1070)) : Math.round(canvas.width * .12);
+      const boxY = isLandscape ? (componentId === "TextBehindSubject" ? 70 : 160 + (index % 2) * 40) : Math.round(canvas.height * (.14 + index * .2));
       const ok = await onAddLayer({
         id: `template-${template.id}-${componentId.toLowerCase()}-${Date.now().toString(36)}-${index}`,
         name: item.name, kind: "motion-component", text: String(item.defaultProps.title ?? item.name),
         startFrame, durationFrames: Math.min(duration, canvas.durationFrames - startFrame),
-        x: Math.round(canvas.width * .12), y: Math.round(canvas.height * (.14 + index * .2)),
-        width: Math.round(canvas.width * .76), height: Math.round(canvas.height * .16),
+        x: boxX, y: boxY,
+        width: boxW, height: boxH,
         rotation: 0, opacity: 1, visible: true, locked: false, componentId,
-        motionProps: item.defaultProps, backgroundOpacity: .84,
+        motionProps: item.defaultProps, backgroundOpacity: .9,
       });
       if (!ok) break;
       added += 1;
     }
     pushToast(added === template.components.length ? `已应用模板：${template.name}` : `模板已添加 ${added}/${template.components.length} 个组件`, added ? "success" : "error");
   }
+
   return (
     <div className="resource-section template-library">
-      <div className="resource-section-header"><span>风格模板</span><small>{templates.length} 套</small></div>
+      <div className="resource-section-header"><span>官方 50 模板</span><small>{FLAGSHIP_50_LENSES.length} 个 · 代码化可拖拽</small></div>
+      <p className="template-library-lead">七大类口播高级镜头均可预览并一键铺到时间线，加入后仍可在画布/属性面板继续编辑。</p>
+      {previewLens && previewCatalogItem ? <section className="effect-showcase" aria-label="旗舰模板预览">
+        <MotionShowcaseStage category={previewCatalogItem.category} componentId={previewLens.id} defaultProps={{ ...previewCatalogItem.defaultProps, ...previewLens.props }} durationFrames={previewCatalogItem.durationFrames ?? 90} />
+        <div className="effect-showcase-heading">
+          <strong>{previewLens.num}. {previewLens.name}</strong>
+          <span className="effect-showcase-badge">{previewLens.en}</span>
+        </div>
+        <p>{previewLens.desc}</p>
+        <button className="effect-showcase-add" onClick={() => void addSingleTemplate(previewLens.id, previewLens.name)} type="button">＋ 加入当前时间线</button>
+      </section> : null}
+      <div className="flagship-template-groups">
+        {FLAGSHIP_50_MOTION_GROUPS.map((group) => (
+          <section className="flagship-template-group" key={group.key} aria-label={group.label}>
+            <header><strong>{group.label}</strong><small>{group.lenses.length} 个</small></header>
+            <div className="flagship-template-grid">
+              {group.lenses.map((lens) => {
+                const item = MOTION_CATALOG.find((entry) => entry.id === lens.id);
+                return (
+                  <article className={flagshipPreviewId === lens.id ? "is-selected" : ""} key={lens.id}>
+                    <button
+                      aria-label={`预览 ${lens.name}`}
+                      className="flagship-template-preview"
+                      onClick={() => setFlagshipPreviewId(lens.id)}
+                      type="button"
+                    >
+                      <span dangerouslySetInnerHTML={{ __html: renderMotionComponentSvg({ componentId: lens.id, props: { ...(item?.defaultProps ?? {}), ...lens.props }, frame: 18, width: 180, height: 90 }) }} />
+                      <b>{lens.num}. {lens.name}</b>
+                      <small>{lens.en}</small>
+                    </button>
+                    <button aria-label={`加入 ${lens.name}`} onClick={() => void addSingleTemplate(lens.id, lens.name)} type="button">＋</button>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        ))}
+      </div>
+      <div className="resource-section-header"><span>风格组合模板</span><small>{comboTemplates.length} 套</small></div>
       <div className="template-list">
-        {templates.map((template) => <button key={template.id} onClick={() => void applyTemplate(template)} type="button">
+        {comboTemplates.map((template) => <button key={template.id} onClick={() => void applyTemplate(template)} type="button">
           <span><Wand2 size={16} /></span><div><strong>{template.name}</strong><small>{template.description}</small></div><b>应用</b>
         </button>)}
       </div>
@@ -1735,7 +2326,7 @@ function LayersPanel({ artifact, selectedLayerId, onSelect, onCommit }: {
     </div>
   );
 }
-
+
 function ProjectInspector({ artifact, hasStaleOutput }: { artifact: VisualArtifact; hasStaleOutput: boolean }) {
   return (
     <div className="inspector-project">
@@ -1770,13 +2361,13 @@ function HistoryPanel({ artifact }: { artifact: VisualArtifact }) {
           {artifact.history.slice().reverse().map((entry, index) => (
             <li key={entry.id} className="artifact-history-item">
               <span className="history-revision">r{artifact.editRevision - index}</span>
-              <span className="history-label">{entry.kind === "parameter" ? `参数修改 · ${entry.parameterId}` : entry.kind === "layer" ? `图层修改 · ${entry.layerId}` : entry.kind === "split-layer" ? `分割图层 · ${entry.layerId}` : entry.kind === "add-layer" ? `新增图层 · ${entry.layer.id}` : `删除图层 · ${entry.layerId}`}</span>
+              <span className="history-label">{entry.kind === "parameter" ? `参数修改 · ${entry.parameterId}` : entry.kind === "layer" ? `图层修改 · ${entry.layerId}` : entry.kind === "split-layer" ? `分割图层 · ${entry.layerId}` : entry.kind === "add-layer" ? `新增图层 · ${entry.layer.id}` : entry.kind === "batch" ? `AI 批量事务 · ${entry.label ?? `${entry.edits.length} 项修改`}` : `删除图层 · ${entry.layerId}`}</span>
               <small>{new Date(entry.createdAt).toLocaleTimeString()}</small>
             </li>
           ))}
           {artifact.redoStack.map((entry) => (
             <li key={entry.id} className="artifact-history-item redo">
-              <span className="history-label">{entry.kind === "parameter" ? `参数修改 · ${entry.parameterId}` : entry.kind === "layer" ? `图层修改 · ${entry.layerId}` : entry.kind === "split-layer" ? `分割图层 · ${entry.layerId}` : entry.kind === "add-layer" ? `新增图层 · ${entry.layer.id}` : `删除图层 · ${entry.layerId}`}（已撤销）</span>
+              <span className="history-label">{entry.kind === "parameter" ? `参数修改 · ${entry.parameterId}` : entry.kind === "layer" ? `图层修改 · ${entry.layerId}` : entry.kind === "split-layer" ? `分割图层 · ${entry.layerId}` : entry.kind === "add-layer" ? `新增图层 · ${entry.layer.id}` : entry.kind === "batch" ? `AI 批量事务 · ${entry.label ?? `${entry.edits.length} 项修改`}` : `删除图层 · ${entry.layerId}`}（已撤销）</span>
             </li>
           ))}
         </ol>

@@ -4,7 +4,9 @@ import type {
   EditableLayerPatch,
   EditableParameterValue,
   Job,
+  MarkerColor,
   ProjectOperation,
+  TimelineMarker,
   VisualArtifact,
   VisualHyperProject,
   WorkflowInputValues,
@@ -239,10 +241,10 @@ export function startRender(quality: "draft" | "standard" | "high" = "standard",
   }).then((result) => result.job);
 }
 
-export function uploadAsset(input: { file: File; kind: "image" | "video" | "audio" }): Promise<{ asset: { id: string; name: string; kind: string; relativePath: string; mimeType: string }; sizeBytes: number }> {
+export function uploadAsset(input: { file: File; kind: "image" | "video" | "audio" }): Promise<{ asset: { id: string; name: string; kind: string; relativePath: string; mimeType: string; durationMs?: number }; sizeBytes: number }> {
   if (mcpSession) throw new Error("Codex 内嵌模式暂不支持素材上传，请在本地工作台上传。");
   const url = `/api/assets/upload?name=${encodeURIComponent(input.file.name)}&kind=${encodeURIComponent(input.kind)}&mime=${encodeURIComponent(input.file.type || "application/octet-stream")}`;
-  return jsonRequest<{ asset: { id: string; name: string; kind: string; relativePath: string; mimeType: string }; sizeBytes: number }>(url, {
+  return jsonRequest<{ asset: { id: string; name: string; kind: string; relativePath: string; mimeType: string; durationMs?: number }; sizeBytes: number }>(url, {
     method: "POST",
     body: input.file,
   });
@@ -334,6 +336,23 @@ export function addArtifactLayer(baseRevision: number, layer: Record<string, unk
   }).then((result) => result.artifact);
 }
 
+export type ArtifactBatchOperationClient =
+  | { type: "update_layer"; layerId: string; patch: EditableLayerPatch }
+  | { type: "split_layer"; layerId: string; splitFrame: number }
+  | { type: "delete_layer"; layerId: string };
+
+export function applyArtifactBatch(
+  baseRevision: number,
+  operations: ArtifactBatchOperationClient[],
+  label?: string,
+): Promise<ResolvedArtifactClient> {
+  return jsonRequest<{ artifact: ResolvedArtifactClient }>("/api/artifact/batch", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ baseRevision, operations, ...(label ? { label } : {}) }),
+  }).then((result) => result.artifact);
+}
+
 export function undoArtifactEdit(): Promise<ResolvedArtifactClient> {
   if (mcpSession) return callMcpTool("undo_kanvis_artifact_edit", { projectDir: mcpSession.projectDir }).then((result) => result.structuredContent?.artifact as ResolvedArtifactClient);
   return jsonRequest<{ artifact: ResolvedArtifactClient }>("/api/artifact/undo", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then((result) => result.artifact);
@@ -384,4 +403,110 @@ export function redoProject(): Promise<VisualHyperProject> {
     headers: { "content-type": "application/json" },
     body: "{}",
   });
+}
+
+export type PublicAIRelayConfig = {
+  baseUrl: string;
+  model: string;
+  preset: string;
+  hasApiKey: boolean;
+  apiKeyPreview: string;
+  source: "saved" | "env" | "none";
+};
+
+export type AIChatAction =
+  | { type: "update_layer"; layerId: string; patch: EditableLayerPatch }
+  | { type: "select_layer"; layerId: string }
+  | { type: "seek"; seconds: number }
+  | { type: "split_layer"; layerId: string; seconds?: number }
+  | { type: "delete_layer"; layerId: string }
+  | { type: "play" }
+  | { type: "pause" }
+  | { type: "undo" }
+  | { type: "redo" };
+
+export function getAIConfig(): Promise<PublicAIRelayConfig> {
+  if (mcpSession) {
+    return Promise.resolve({ baseUrl: "", model: "", preset: "codex", hasApiKey: true, apiKeyPreview: "Codex MCP", source: "env" });
+  }
+  return jsonRequest<{ config: PublicAIRelayConfig }>("/api/ai/config").then((res) => res.config);
+}
+
+export function saveAIConfig(input: { baseUrl: string; apiKey?: string; model: string; preset?: string }): Promise<PublicAIRelayConfig> {
+  return jsonRequest<{ config: PublicAIRelayConfig }>("/api/ai/config", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  }).then((res) => res.config);
+}
+
+export function fetchAIModels(input: { baseUrl?: string; apiKey?: string }): Promise<{ ok: boolean; models: string[]; message?: string }> {
+  return fetch("/api/ai/models", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  }).then((res) => res.json() as Promise<{ ok: boolean; models: string[]; message?: string }>);
+}
+
+export function testAIConfig(input: { baseUrl?: string; apiKey?: string; model?: string }): Promise<{ ok: boolean; latencyMs: number; model: string; message: string }> {
+  return fetch("/api/ai/test", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  }).then((res) => res.json() as Promise<{ ok: boolean; latencyMs: number; model: string; message: string }>);
+}
+
+export function sendAIChat(input: {
+  message: string;
+  currentFrame: number;
+  selectedLayerId?: string;
+  history?: Array<{ role: "user" | "assistant"; text: string }>;
+}): Promise<{
+  ok: boolean;
+  needsConfig?: boolean;
+  reply: string;
+  model?: string;
+  latencyMs?: number;
+  actions: AIChatAction[];
+}> {
+  return jsonRequest("/api/ai/chat", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+export function listMarkers(): Promise<TimelineMarker[]> {
+  if (mcpSession) {
+    return callMcpTool("kanvis_list_markers", { projectDir: mcpSession.projectDir })
+      .then((res) => (res.structuredContent?.markers as TimelineMarker[] | undefined) ?? []);
+  }
+  return jsonRequest<{ markers: TimelineMarker[] }>("/api/markers").then((res) => res.markers);
+}
+
+export function saveMarker(input: {
+  id: string;
+  frame: number;
+  color?: MarkerColor;
+  name?: string;
+  layerId?: string;
+}): Promise<TimelineMarker[]> {
+  return jsonRequest<{ markers: TimelineMarker[] }>("/api/markers", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "upsert", ...input }),
+  }).then((res) => res.markers);
+}
+
+export function deleteMarker(id: string): Promise<TimelineMarker[]> {
+  return jsonRequest<{ markers: TimelineMarker[] }>("/api/markers", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "delete", id }),
+  }).then((res) => res.markers);
+}
+
+export function fetchInterchangeExport(format: "fcpxml" | "openfilm-html"): Promise<{ fileName: string; content: string }> {
+  const endpoint = format === "fcpxml" ? "/api/export/fcpxml" : "/api/export/openfilm-html";
+  return jsonRequest<{ fileName: string; content: string }>(endpoint);
 }

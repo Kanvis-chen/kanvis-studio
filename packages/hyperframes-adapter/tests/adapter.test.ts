@@ -7,7 +7,6 @@ describe("HyperFrames adapter commands", () => {
     const args = hyperFramesArgs("render", "C:\\Project With Spaces", ["--output", "C:\\out file.mp4", "--strict"]);
     expect(args).toEqual([
       "--yes",
-      "--prefer-offline",
       "hyperframes",
       "render",
       "C:\\Project With Spaces",

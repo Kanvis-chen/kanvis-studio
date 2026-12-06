@@ -3,16 +3,24 @@
 import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import { applyOperationsInputSchema } from "@visualhyper/core";
+import {
+  applyOperationsInputSchema,
+  artifactBatchOperationSchema,
+  editableLayerSchema,
+  exportArtifactToFcpxml,
+  exportArtifactToOpenFilmHtml,
+  MARKER_COLORS,
+} from "@visualhyper/core";
 import { z } from "zod";
 
 import type { ArtifactStore } from "./artifact-store.js";
+import type { MarkerStore } from "./marker-store.js";
 import type { PreviewManager } from "./preview-manager.js";
 import type { ProjectStore } from "./project-store.js";
 import type { RenderJobManager } from "./render-job-manager.js";
 
 const SERVER_NAME = "kanvis-studio-external-mcp";
-const SERVER_VERSION = "0.1.0";
+const SERVER_VERSION = "0.2.0";
 const PROTOCOL_VERSION = "2025-06-18";
 export const EXTERNAL_MCP_PATH = "/api/external-mcp/mcp";
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
@@ -20,6 +28,7 @@ const MAX_BODY_BYTES = 2 * 1024 * 1024;
 export type ExternalMcpContext = {
   projectStore: ProjectStore;
   artifactStore: ArtifactStore;
+  markerStore?: MarkerStore;
   previewManager: PreviewManager;
   renderJobManager: RenderJobManager;
   panelUrl: string;
@@ -235,6 +244,164 @@ const TOOLS: McpTool[] = [
       const input = z.object({ quality: z.enum(["draft", "standard", "high"]).default("standard") }).strict().parse(args);
       const job = await ctx.renderJobManager.start(input.quality);
       return toolResult(`Kanvis render ${job.id} is queued.`, { job });
+    },
+  },
+  {
+    name: "kanvis_batch_edit_layers",
+    description:
+      "Atomically apply one or more editableLayer mutations (update_layer, split_layer, delete_layer) at a known artifact editRevision, collapsed into a single undo step.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        baseRevision: { type: "integer", minimum: 0, description: "Current artifact.editRevision from kanvis_get_artifact." },
+        label: { type: "string", maxLength: 200, description: "Optional human-readable label for the undo history." },
+        operations: {
+          type: "array",
+          minItems: 1,
+          maxItems: 100,
+          items: { type: "object", required: ["type"] },
+        },
+      },
+      required: ["baseRevision", "operations"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    handler: async (args, ctx) => {
+      const input = z.object({
+        baseRevision: z.number().int().nonnegative(),
+        label: z.string().min(1).max(200).optional(),
+        operations: z.array(artifactBatchOperationSchema).min(1).max(100),
+      }).strict().parse(args);
+      const resolved = await ctx.artifactStore.applyBatch(input);
+      await ctx.artifactStore.synchronizeGeneratedOverlay(await ctx.projectStore.load());
+      return toolResult(
+        `Applied ${input.operations.length} layer edit(s) as one undoable revision (${resolved.artifact.editRevision}).`,
+        { artifact: resolved.artifact, editRevision: resolved.artifact.editRevision },
+      );
+    },
+  },
+  {
+    name: "kanvis_add_layer",
+    description: "Add a new layer (text, image, video, audio, caption, or motion-component) to the artifact timeline.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        baseRevision: { type: "integer", minimum: 0 },
+        layer: { type: "object", required: ["id", "kind", "startFrame", "durationFrames", "x", "y", "width", "height", "rotation", "opacity", "visible", "locked"] },
+      },
+      required: ["baseRevision", "layer"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    handler: async (args, ctx) => {
+      const addableLayerSchema = editableLayerSchema.omit({ allowedEdits: true, deleted: true });
+      const input = z.object({
+        baseRevision: z.number().int().nonnegative(),
+        layer: addableLayerSchema,
+      }).strict().parse(args);
+      const resolved = await ctx.artifactStore.addLayer(input);
+      await ctx.artifactStore.synchronizeGeneratedOverlay(await ctx.projectStore.load());
+      return toolResult(`Added layer ${input.layer.id} at editRevision ${resolved.artifact.editRevision}.`, { artifact: resolved.artifact });
+    },
+  },
+  {
+    name: "kanvis_undo_artifact",
+    description: "Undo the latest artifact edit (including atomic multi-layer batches).",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    handler: async (_args, ctx) => {
+      const resolved = await ctx.artifactStore.undoEdit();
+      await ctx.artifactStore.synchronizeGeneratedOverlay(await ctx.projectStore.load());
+      return toolResult(`Undid artifact edit. Current editRevision: ${resolved.artifact.editRevision}.`, { artifact: resolved.artifact });
+    },
+  },
+  {
+    name: "kanvis_redo_artifact",
+    description: "Redo the latest undone artifact edit.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    handler: async (_args, ctx) => {
+      const resolved = await ctx.artifactStore.redoEdit();
+      await ctx.artifactStore.synchronizeGeneratedOverlay(await ctx.projectStore.load());
+      return toolResult(`Redid artifact edit. Current editRevision: ${resolved.artifact.editRevision}.`, { artifact: resolved.artifact });
+    },
+  },
+  {
+    name: "kanvis_list_markers",
+    description: "List timeline markers stored in this project (.visualhyper/markers.json).",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    handler: async (_args, ctx) => {
+      const markers = ctx.markerStore ? await ctx.markerStore.load() : [];
+      return toolResult(`Found ${markers.length} timeline marker(s).`, { markers });
+    },
+  },
+  {
+    name: "kanvis_set_marker",
+    description: "Create, update, or remove a colored marker on the Kanvis Studio timeline.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", minLength: 1, maxLength: 128 },
+        frame: { type: "integer", minimum: 0 },
+        color: { type: "string", enum: [...MARKER_COLORS] },
+        name: { type: "string", maxLength: 120 },
+        layerId: { type: "string", maxLength: 128 },
+        remove: { type: "boolean", description: "If true, delete the marker matching id." },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    handler: async (args, ctx) => {
+      if (!ctx.markerStore) throw new Error("Marker store is unavailable.");
+      const input = z.object({
+        id: z.string().min(1).max(128),
+        frame: z.number().int().nonnegative().optional(),
+        color: z.enum(MARKER_COLORS).default("yellow"),
+        name: z.string().max(120).optional(),
+        layerId: z.string().max(128).optional(),
+        remove: z.boolean().default(false),
+      }).strict().parse(args);
+      if (input.remove) {
+        const markers = await ctx.markerStore.remove(input.id);
+        return toolResult(`Removed marker ${input.id}.`, { markers });
+      }
+      if (input.frame === undefined) throw new Error("frame is required when creating or updating a marker.");
+      const markers = await ctx.markerStore.upsert({
+        id: input.id,
+        frame: input.frame,
+        color: input.color,
+        ...(input.name ? { name: input.name } : {}),
+        ...(input.layerId ? { layerId: input.layerId } : {}),
+        createdAt: new Date().toISOString(),
+      });
+      return toolResult(`Saved marker ${input.id} at frame ${input.frame}.`, { markers });
+    },
+  },
+  {
+    name: "kanvis_export_interchange",
+    description: "Export the current timeline as FCPXML 1.9 (for Final Cut Pro / DaVinci Resolve / Premiere) or OpenFilm film.html protocol.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        format: { type: "string", enum: ["fcpxml", "openfilm-html"], description: "Interchange format." },
+      },
+      required: ["format"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    handler: async (args, ctx) => {
+      const input = z.object({ format: z.enum(["fcpxml", "openfilm-html"]) }).strict().parse(args);
+      const resolved = await ctx.artifactStore.load();
+      if (!resolved) throw new Error("No Kanvis artifact is available to export.");
+      const project = await ctx.projectStore.load();
+      const markers = ctx.markerStore ? await ctx.markerStore.load() : [];
+      const content = input.format === "fcpxml"
+        ? exportArtifactToFcpxml({ artifact: resolved.artifact, project, projectDir: ctx.projectStore.projectDir, markers })
+        : exportArtifactToOpenFilmHtml({ artifact: resolved.artifact, project });
+      const fileName = input.format === "fcpxml" ? `${resolved.artifact.artifactId}.fcpxml` : "film.html";
+      return toolResult(`Generated ${fileName} (${content.length} chars).`, { format: input.format, fileName, content });
     },
   },
 ];

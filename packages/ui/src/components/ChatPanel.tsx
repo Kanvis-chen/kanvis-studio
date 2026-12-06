@@ -12,7 +12,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { Send, RotateCcw, LoaderCircle, ChevronDown, ChevronUp, HelpCircle } from "lucide-react";
+import { Send, RotateCcw, LoaderCircle, ChevronDown, ChevronUp, HelpCircle, Settings2 } from "lucide-react";
 import { getAICommandHelp } from "./ai-commands";
 
 export type ChatMessage = {
@@ -32,21 +32,30 @@ export type ChatPanelProps = {
   onQuickCommand: (cmd: string) => void;
   onClear: () => void;
   onClose: () => void;
+  onOpenConfig?: () => void;
+  relayReady?: boolean;
+  relayModel?: string;
+  selectedLayerId?: string;
   selectedLayerName?: string;
+  currentTimeSec?: number;
+  latestMarker?: { name?: string; timeSec: number };
   sessionLabel: string;
   hasSelection: boolean;
 };
 
 const QUICK_COMMANDS = [
-  { group: "编辑", commands: ["分割片段", "删除选中"] },
-  { group: "导航", commands: ["跳到开头", "跳到结尾", "下一个场景", "上一个场景"] },
-  { group: "播放", commands: ["播放", "暂停"] },
-  { group: "视图", commands: ["放大", "缩小", "适应画面"] },
-  { group: "历史", commands: ["撤销", "重做"] },
+  { group: "AI 改片", commands: ["把字体换成人文楷体，颜色改金色", "把当前数字或标题加粗放大", "把数字人移到右下角画中画"] },
+  { group: "剪辑", commands: ["分割片段", "删除选中", "撤销", "重做"] },
+  { group: "导航", commands: ["跳到开头", "跳到结尾", "播放", "暂停"] },
 ];
 
 export function ChatPanel(props: ChatPanelProps) {
-  const { messages, busy, input, onInputChange, onSend, onQuickCommand, onClear, onClose, selectedLayerName, sessionLabel, hasSelection } = props;
+  const { messages, busy, input, onInputChange, onSend, onQuickCommand, onClear, onClose, onOpenConfig, relayReady, relayModel, selectedLayerId, selectedLayerName, currentTimeSec, latestMarker, sessionLabel, hasSelection } = props;
+  const appendReference = (token: string) => {
+    const prefix = input && !/\s$/.test(input) ? `${input} ` : input;
+    onInputChange(`${prefix}${token} `);
+    inputRef.current?.focus();
+  };
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [showHelp, setShowHelp] = useState(false);
@@ -76,6 +85,18 @@ export function ChatPanel(props: ChatPanelProps) {
           <small>{sessionLabel}</small>
         </div>
         <div className="ai-panel-actions">
+          {onOpenConfig ? (
+            <button
+              aria-label="配置 API 中转站"
+              className={`ai-relay-pill ${relayReady ? "ready" : "unconfigured"}`}
+              onClick={onOpenConfig}
+              title={relayReady ? `已接入中转站 (${relayModel || "就绪"}) · 点击修改` : "点击配置 API 中转站 (OpenAI / DeepSeek / 千问 / 豆包)"}
+              type="button"
+            >
+              <Settings2 size={11} />
+              <span>{relayReady ? (relayModel ? relayModel.slice(0, 14) : "已接中转站") : "配中转站"}</span>
+            </button>
+          ) : null}
           <button
             aria-label="显示帮助"
             className={`ai-action-btn ${showHelp ? "active" : ""}`}
@@ -186,6 +207,25 @@ export function ChatPanel(props: ChatPanelProps) {
           {showAllQuick ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
           {showAllQuick ? "收起" : "更多"}
         </button>
+      </div>
+
+      {/* 指哪改哪 · 锚点快捷引用（OpenFilm Point-at-Anything） */}
+      <div className="ai-point-refs" aria-label="插入场景锚点">
+        {typeof currentTimeSec === "number" ? (
+          <button type="button" disabled={busy} onClick={() => appendReference(`@playhead(${currentTimeSec.toFixed(2)}s)`)} title="把当前播放头时间插入指令">
+            @播放头 {currentTimeSec.toFixed(1)}s
+          </button>
+        ) : null}
+        {hasSelection && selectedLayerId ? (
+          <button type="button" disabled={busy} onClick={() => appendReference(`@layer(${selectedLayerId})`)} title={`引用选中图层：${selectedLayerName ?? selectedLayerId}`}>
+            @图层 {(selectedLayerName ?? selectedLayerId).slice(0, 10)}
+          </button>
+        ) : null}
+        {latestMarker ? (
+          <button type="button" disabled={busy} onClick={() => appendReference(`@marker(${latestMarker.name || `${latestMarker.timeSec.toFixed(2)}s`})`)} title="引用时间线标记点">
+            @标记 {latestMarker.name ? latestMarker.name.slice(0, 8) : `${latestMarker.timeSec.toFixed(1)}s`}
+          </button>
+        ) : null}
       </div>
 
       {/* 输入区 */}

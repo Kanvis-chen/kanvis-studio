@@ -108,6 +108,9 @@ export const PREVIEW_BRIDGE_SOURCE = String.raw`(function(){
     }
     if(message.type==="KANVIS_PREVIEW_SEEK"&&Number.isFinite(message.time)){
       const time=Math.max(0,message.time);
+      window.__KANVIS_LAST_SEEK_TIME__=time;
+      kanvisSyncActiveAvatar(time,window.__KANVIS_FPS__||30);
+      window.dispatchEvent(new CustomEvent("hf-seek",{detail:{time:time}}));
       const playing=message.playing===true;
       const timelines=window.__timelines&&Object.values(window.__timelines);
       const timeline=timelines&&timelines[timelines.length-1];
@@ -165,13 +168,16 @@ export const PREVIEW_BRIDGE_SOURCE = String.raw`(function(){
         });
       }
       document.querySelectorAll("video,audio").forEach(function(media){
-        const start=Number(media.dataset.start||0),mediaStart=Number(media.dataset.mediaStart||start),duration=Number(media.dataset.duration||174.104);
+        const start=Number(media.dataset.start||0),mediaStart=Number(media.dataset.mediaStart||start);
+        const attrDuration=Number(media.dataset.duration);
+        const duration=Number.isFinite(attrDuration)&&attrDuration>0?attrDuration:(Number.isFinite(media.duration)&&media.duration>0?media.duration:Infinity);
         const active=time>=start&&time<start+duration;
         const target=Math.max(0,time-start+mediaStart);
         if(Math.abs((media.currentTime||0)-target)>(playing ? .22 : .04)){try{media.currentTime=target}catch{}}
         media.muted=true;
         if(playing&&active){void media.play().catch(function(){})}else media.pause();
       });
+      if(typeof window.__hfSeek==="function"){window.__hfSeek(time);}
       kanvisApplyTrackControls(window.__KANVIS_PREVIEW_TRACK_CONTROLS__);
       kanvisApplyFoundationState(window.__KANVIS_PREVIEW_FOUNDATION_STATE__);
       return;
@@ -186,14 +192,40 @@ export const PREVIEW_BRIDGE_SOURCE = String.raw`(function(){
     }
     if(message.type!=="KANVIS_PREVIEW_LAYER_DRAFT"||!message.layer)return;
     const layer=message.layer;
+    if(typeof layer.id==="string"&&layer.id.indexOf("avatar-")===0){
+      const list=window.__KANVIS_AVATAR_LAYERS__;
+      if(Array.isArray(list)){
+        for(let i=0;i<list.length;i++){
+          if(list[i]&&list[i].id===layer.id){
+            list[i]=Object.assign({},list[i],layer);
+            kanvisApplySingleAvatarBox(document.getElementById("avatar-wrap"),list[i]);
+            break;
+          }
+        }
+      }
+      return;
+    }
     const target=kanvisResolveLayerTarget(layer);
     if(!target)return;
+    const isTimedClip=Boolean(target.matches(".clip")||target.closest(".clip")||target.classList.contains("scene")||target.classList.contains("sub-clip"));
     if(Number.isFinite(layer.x))target.style.left=layer.x+"px";
     if(Number.isFinite(layer.y))target.style.top=layer.y+"px";
     if(Number.isFinite(layer.width))target.style.width=layer.width+"px";
     if(Number.isFinite(layer.height))target.style.height=layer.height+"px";
-    if(Number.isFinite(layer.rotation))target.style.transform="rotate("+layer.rotation+"deg)";
-    if(Number.isFinite(layer.opacity))target.style.opacity=String(layer.opacity);
+    if(Number.isFinite(layer.rotation)){
+      if(Math.abs(layer.rotation)>0.001){
+        target.style.transform="rotate("+layer.rotation+"deg)";
+        target.dataset.kanvisRotated="1";
+      }else if(target.dataset.kanvisRotated==="1"){
+        target.style.transform="";
+        delete target.dataset.kanvisRotated;
+      }
+    }
+    if(Number.isFinite(layer.opacity)){
+      target.dataset.kanvisOpacity=String(layer.opacity);
+      if(!isTimedClip)target.style.opacity=String(layer.opacity);
+      else if(typeof window.__hfSeek==="function"&&Number.isFinite(window.__KANVIS_LAST_SEEK_TIME__))window.__hfSeek(window.__KANVIS_LAST_SEEK_TIME__);
+    }
     if(typeof layer.visible==="boolean")target.style.display=layer.visible?"":"none";
     // 应用转场和特效（v3 新增）
     kanvisApplyTransitionAndEffects(target,layer);
@@ -201,12 +233,30 @@ export const PREVIEW_BRIDGE_SOURCE = String.raw`(function(){
       const textTarget=document.querySelector('[data-editable-text="'+kanvisSafeLayerId(layer.id)+'"]');
       if(textTarget)(typeof window.__KANVIS_SET_EDITABLE_TEXT__==="function"?window.__KANVIS_SET_EDITABLE_TEXT__:kanvisSetEditableText)(textTarget,layer.text);
     }
+    if(layer.motionProps&&typeof layer.motionProps==="object"){
+      kanvisApplyMotionSlots(layer);
+    }
+    if("textStyle" in layer){
+      kanvisApplyTypography(target,layer);
+    }
   });
 })();
 //# sourceURL=kanvis-preview-bridge.js
 `;
 
 export function injectPreviewBridge(html: string) {
-  const tag = `<script src="${PREVIEW_BRIDGE_PATH}"></script>`;
+  // Inject guaranteed local Windows/CJK font aliases + editor motion ownership style + preview bridge runtime
+  const fontCss = [
+    `@font-face{font-family:"KanvisYaHei";src:local("Microsoft YaHei UI"),local("Microsoft YaHei");}`,
+    `@font-face{font-family:"KanvisHei";src:local("SimHei"),local("Microsoft YaHei Bold");}`,
+    `@font-face{font-family:"KanvisKai";src:local("KaiTi"),local("STKaiti");}`,
+    `@font-face{font-family:"KanvisSong";src:local("SimSun"),local("NSimSun");}`,
+    `@font-face{font-family:"KanvisFang";src:local("FangSong"),local("STFangsong");}`,
+    `@font-face{font-family:"KanvisDeng";src:local("DengXian"),local("Microsoft YaHei Light");}`,
+    `@font-face{font-family:"KanvisImpact";src:local("Impact"),local("Bahnschrift"),local("SimHei");}`,
+    `@font-face{font-family:"KanvisMono";src:local("Consolas"),local("Bahnschrift"),local("SimHei");}`,
+    `.kanvis-generated-motion{display:none!important}`,
+  ].join("");
+  const tag = `<style id="kanvis-editor-motion-ownership">${fontCss}</style><script src="${PREVIEW_BRIDGE_PATH}"></script>`;
   return /<\/body\s*>/i.test(html) ? html.replace(/<\/body\s*>/i, `${tag}</body>`) : `${html}${tag}`;
 }

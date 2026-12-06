@@ -85,8 +85,8 @@ export function projectSyncSignature(project: VisualHyperProject): string {
   return `${project.revision}|${jobs.join("|")}`;
 }
 
-/** Left panel resource tabs — JianYing style: 素材/特效/模板/图层/AI */
-type ResourceTab = "media" | "effects" | "templates" | "layers" | "ai";
+/** Left panel resource tabs — JianYing + AI IDE style: 素材/特效/模板/图层/代码流/AI */
+type ResourceTab = "media" | "effects" | "templates" | "layers" | "code" | "ai";
 
 /** Right panel inspector mode — context-sensitive */
 type InspectorMode = "layer" | "project" | "history";

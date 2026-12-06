@@ -40,7 +40,9 @@ function parseJsonOutput(output: string): unknown {
 }
 
 export function hyperFramesArgs(command: string, projectDir: string, extra: string[] = []): string[] {
-  return ["--yes", "--prefer-offline", "hyperframes", command, projectDir, ...extra];
+  // Do not prefer an npm cache here: an evicted/unpublished cached version makes
+  // user-initiated exports fail before HyperFrames has a chance to validate.
+  return ["--yes", "hyperframes", command, projectDir, ...extra];
 }
 
 export function isRecoverableFrameRenderFailure(result: CommandResult): boolean {

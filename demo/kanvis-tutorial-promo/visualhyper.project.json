@@ -1,0 +1,109 @@
+{
+  "schemaVersion": "0.1",
+  "projectId": "project-kanvis-tutorial-editable-20261206",
+  "revision": 2,
+  "status": "exported",
+  "createdAt": "2026-12-06T00:00:00.000Z",
+  "updatedAt": "2026-12-06T10:50:00.000Z",
+  "metadata": {
+    "description": "按《KanvisStudio最新版_50特效与调用教程宣传片》55.300s 逐帧镜头表 1:1 拆解重建：干净口播底片 + 透明抠像前景 + 实拍画中画 + 可编辑动效组件层 + 独立零错字字幕层。",
+    "title": "Kanvis Studio · 教程宣传片 1:1 可编辑动效重建"
+  },
+  "source": {
+    "kind": "markdown",
+    "title": "50特效与调用教程宣传片 · 1:1 可编辑重建"
+  },
+  "settings": {
+    "durationMs": 55300,
+    "fps": 30,
+    "style": "knowledge-card",
+    "width": 1920,
+    "height": 1080
+  },
+  "approvals": {
+    "scriptApprovedAt": null,
+    "coverApprovedAt": null
+  },
+  "assets": [
+    {
+      "durationMs": 115500,
+      "mimeType": "video/mp4",
+      "id": "asset-avatar-clean",
+      "kind": "video",
+      "relativePath": "media/avatar_clean.mp4",
+      "name": "康少数字人口播底片.mp4"
+    },
+    {
+      "durationMs": 2200,
+      "mimeType": "video/webm",
+      "id": "asset-avatar-fg-01",
+      "kind": "video",
+      "relativePath": "media/avatar_fg_01.webm",
+      "name": "康少透明抠像前景.webm"
+    }
+  ],
+  "scenes": [],
+  "captions": [
+    {
+      "id": "cap-1",
+      "startMs": 0,
+      "text": "别再一条条手动打关键帧了，我把五十套高质感口播镜头，全做进了新版 Kanvis Studio",
+      "endMs": 6032,
+      "sceneId": "scene-main"
+    },
+    {
+      "id": "cap-2",
+      "startMs": 6252,
+      "text": "直接看实拍成片：人后三层景深立体大字、三维关键词隧道，还有带景深虚化的照片墙推轨",
+      "endMs": 13156,
+      "sceneId": "scene-main"
+    },
+    {
+      "id": "cap-3",
+      "startMs": 13376,
+      "text": "讲到重点瞬间触发财报聚焦压暗、手绘圈重点和荧光笔扫光，而且保留你真实的摄影棚光影",
+      "endMs": 20547,
+      "sceneId": "scene-main"
+    },
+    {
+      "id": "cap-4",
+      "startMs": 20767,
+      "text": "还有人物自动缩位让台、动态柱状折线图表、玻璃代码走读和手握铅笔实时手绘",
+      "endMs": 27124,
+      "sceneId": "scene-main"
+    },
+    {
+      "id": "cap-5",
+      "startMs": 27344,
+      "text": "在最新版 Kanvis Studio 里，左侧动效目录已内置一百四十六个原生组件，搜索就能铺进时间轴",
+      "endMs": 33841,
+      "sceneId": "scene-main"
+    },
+    {
+      "id": "cap-6",
+      "startMs": 34061,
+      "text": "导入口播视频后，每一层都能在画布上自由拖拽，右侧实时改标题、换配色、调时长，不用写代码",
+      "endMs": 40939,
+      "sceneId": "scene-main"
+    },
+    {
+      "id": "cap-7",
+      "startMs": 41159,
+      "text": "全部五十套实拍级镜头也已上线官网动效模板库，每一套都能在线实播，还能慢放看清细节",
+      "endMs": 47964,
+      "sceneId": "scene-main"
+    },
+    {
+      "id": "cap-8",
+      "startMs": 48184,
+      "text": "想体验新版 AI 动效剪辑工作台和五十套镜头演示的朋友，评论区留言工作流，我看到直接发你",
+      "endMs": 55247,
+      "sceneId": "scene-main"
+    }
+  ],
+  "jobs": [],
+  "tracks": [],
+  "audio": [],
+  "history": [],
+  "redoStack": []
+}

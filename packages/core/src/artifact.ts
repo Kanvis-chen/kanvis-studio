@@ -33,10 +33,21 @@ export const parameterArtifactEditSchema = z.object({
 
 export const editableLayerPropertySchema = z.enum([
   "startFrame", "durationFrames", "mediaStartFrame", "x", "y", "width", "height", "rotation", "opacity", "visible", "locked", "text",
+  "textStyle",
   "transitionIn", "transitionOut", "effects", "borderRadius", "objectFit", "objectPosition",
   "componentId", "motionProps", "backgroundOpacity",
 ]);
 export type EditableLayerProperty = z.infer<typeof editableLayerPropertySchema>;
+
+export const layerTextStyleSchema = z.object({
+  fontFamily: z.string().min(1).max(200).optional(),
+  fontSize: z.number().finite().min(8).max(400).optional(),
+  fontWeight: z.number().int().min(100).max(900).optional(),
+  color: z.string().min(1).max(64).optional(),
+  backgroundColor: z.string().min(1).max(64).optional(),
+  textAlign: z.enum(["left", "center", "right"]).optional(),
+}).strict();
+export type LayerTextStyle = z.infer<typeof layerTextStyleSchema>;
 
 /**
  * 转场类型：fade（淡入淡出）/ dissolve（溶解）/ push（推入）/ wipe（擦除）/ none（无）。
@@ -81,6 +92,7 @@ export const editableLayerSchema = z.object({
   kind: z.enum(["video", "audio", "image", "text", "caption", "shape", "motion-graphic", "motion-component"]),
   assetId: identifierSchema.optional(),
   text: z.string().max(20_000).optional(),
+  textStyle: layerTextStyleSchema.optional(),
   mediaStartFrame: z.number().int().nonnegative().optional(),
   startFrame: z.number().int().nonnegative(),
   durationFrames: z.number().int().positive(),
@@ -102,7 +114,7 @@ export const editableLayerSchema = z.object({
   componentId: z.string().min(1).max(80).optional(),
   motionProps: z.record(z.string(), z.unknown()).optional(),
   backgroundOpacity: z.number().finite().min(0).max(1).optional(),
-  allowedEdits: z.array(editableLayerPropertySchema).max(15).refine(
+  allowedEdits: z.array(editableLayerPropertySchema).max(32).refine(
     (items) => new Set(items).size === items.length,
     "allowedEdits contains duplicate properties.",
   ),
@@ -112,7 +124,7 @@ export type EditableLayer = z.infer<typeof editableLayerSchema>;
 export const editableLayerPatchSchema = z.object({
   startFrame: z.number().int().nonnegative().optional(),
   durationFrames: z.number().int().positive().optional(),
-  mediaStartFrame: z.number().int().nonnegative().optional(),
+  mediaStartFrame: z.number().int().nonnegative().nullable().optional(),
   x: z.number().finite().optional(),
   y: z.number().finite().optional(),
   width: z.number().finite().nonnegative().optional(),
@@ -121,7 +133,8 @@ export const editableLayerPatchSchema = z.object({
   opacity: z.number().finite().min(0).max(1).optional(),
   visible: z.boolean().optional(),
   locked: z.boolean().optional(),
-  text: z.string().max(20_000).optional(),
+  text: z.string().max(20_000).nullable().optional(),
+  textStyle: layerTextStyleSchema.nullable().optional(),
   transitionIn: layerTransitionSchema.nullable().optional(),
   transitionOut: layerTransitionSchema.nullable().optional(),
   effects: layerEffectsSchema.nullable().optional(),
@@ -164,8 +177,41 @@ export const addLayerArtifactEditSchema = z.object({
   layer: editableLayerSchema,
   createdAt: z.string().datetime(),
 }).strict();
-export const artifactEditSchema = z.union([parameterArtifactEditSchema, layerArtifactEditSchema, splitLayerArtifactEditSchema, deleteLayerArtifactEditSchema, addLayerArtifactEditSchema]);
+export const atomicArtifactEditSchema = z.union([
+  parameterArtifactEditSchema,
+  layerArtifactEditSchema,
+  splitLayerArtifactEditSchema,
+  deleteLayerArtifactEditSchema,
+  addLayerArtifactEditSchema,
+]);
+export type AtomicArtifactEdit = z.infer<typeof atomicArtifactEditSchema>;
+export const batchArtifactEditSchema = z.object({
+  id: identifierSchema,
+  kind: z.literal("batch"),
+  label: z.string().min(1).max(200).optional(),
+  edits: z.array(atomicArtifactEditSchema).min(1).max(100),
+  createdAt: z.string().datetime(),
+}).strict();
+export const artifactEditSchema = z.union([atomicArtifactEditSchema, batchArtifactEditSchema]);
 export type ArtifactEdit = z.infer<typeof artifactEditSchema>;
+
+export const artifactBatchOperationSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("update_layer"),
+    layerId: identifierSchema,
+    patch: editableLayerPatchSchema,
+  }).strict(),
+  z.object({
+    type: z.literal("split_layer"),
+    layerId: identifierSchema,
+    splitFrame: z.number().int().nonnegative(),
+  }).strict(),
+  z.object({
+    type: z.literal("delete_layer"),
+    layerId: identifierSchema,
+  }).strict(),
+]);
+export type ArtifactBatchOperation = z.infer<typeof artifactBatchOperationSchema>;
 
 export const artifactStatusSchema = z.enum(["building", "preview-ready", "rendering", "rendered", "failed"]);
 export type ArtifactStatus = z.infer<typeof artifactStatusSchema>;
@@ -285,6 +331,21 @@ export function updateArtifactParameter(input: {
 }
 
 function applyArtifactEdit(artifact: VisualArtifact, edit: ArtifactEdit, direction: "undo" | "redo"): VisualArtifact {
+  if (edit.kind === "batch") {
+    const ordered = direction === "undo" ? [...edit.edits].reverse() : edit.edits;
+    let draft = artifact;
+    for (const subEdit of ordered) {
+      draft = applyArtifactEdit(draft, subEdit, direction);
+    }
+    return visualArtifactSchema.parse({
+      ...draft,
+      editRevision: artifact.editRevision + 1,
+      status: artifact.status === "rendered" ? "preview-ready" : artifact.status,
+      history: direction === "undo" ? artifact.history.slice(0, -1) : [...artifact.history, edit],
+      redoStack: direction === "undo" ? [...artifact.redoStack, edit] : artifact.redoStack.slice(0, -1),
+      updatedAt: new Date().toISOString(),
+    });
+  }
   if (edit.kind === "add-layer") {
     const layers = [...artifact.editableLayers];
     if (direction === "undo") {
@@ -301,7 +362,16 @@ function applyArtifactEdit(artifact: VisualArtifact, edit: ArtifactEdit, directi
     const index = artifact.editableLayers.findIndex((layer) => layer.id === edit.layerId);
     if (index < 0) throw new Error(`Editable layer not found: ${edit.layerId}`);
     const layers = [...artifact.editableLayers];
-    layers[index] = editableLayerSchema.parse({ ...layers[index]!, ...(direction === "undo" ? edit.before : edit.after) });
+    const rawPatch = direction === "undo" ? edit.before : edit.after;
+    const merged: Record<string, unknown> = { ...layers[index]! };
+    for (const [key, value] of Object.entries(rawPatch)) {
+      if (value === null) {
+        delete merged[key];
+      } else {
+        merged[key] = value;
+      }
+    }
+    layers[index] = editableLayerSchema.parse(merged);
     return visualArtifactSchema.parse({
       ...artifact,
       editRevision: artifact.editRevision + 1,
@@ -402,17 +472,26 @@ export function updateArtifactLayer(input: {
       patch = { ...requestedPatch, mediaStartFrame };
     }
   }
-  const before = Object.fromEntries(Object.keys(patch).map((property) => [property, current[property as EditableLayerProperty]]));
+  const before = Object.fromEntries(
+    Object.keys(patch).map((property) => {
+      const val = current[property as EditableLayerProperty];
+      return [property, val === undefined ? null : val];
+    }),
+  );
   if (Object.keys(patch).every((property) => Object.is(current[property as EditableLayerProperty], patch[property as keyof EditableLayerPatch]))) {
     return input.artifact;
   }
   // 处理 null 值：nullable 字段传 null 表示清除该属性（设为 undefined）
-  const mergedPatch: Record<string, unknown> = {};
+  const merged: Record<string, unknown> = { ...current };
   for (const [key, value] of Object.entries(patch)) {
-    mergedPatch[key] = value === null ? undefined : value;
+    if (value === null) {
+      delete merged[key];
+    } else {
+      merged[key] = value;
+    }
   }
   const layers = [...input.artifact.editableLayers];
-  layers[index] = editableLayerSchema.parse({ ...current, ...mergedPatch });
+  layers[index] = editableLayerSchema.parse(merged);
   const edit: ArtifactEdit = {
     id: input.editId ?? `edit-${input.artifact.editRevision + 1}`,
     kind: "layer",
@@ -550,6 +629,12 @@ export function addArtifactLayer(input: {
     throw new Error(`Editable layer already exists: ${input.layer.id}`);
   }
   const defaultAllowedEdits: EditableLayerProperty[] = ["startFrame", "durationFrames", "x", "y", "width", "height", "rotation", "opacity", "visible", "locked"];
+  if (input.layer.kind === "video" || input.layer.kind === "audio") {
+    defaultAllowedEdits.push("mediaStartFrame");
+  }
+  if (input.layer.kind === "video" || input.layer.kind === "image") {
+    defaultAllowedEdits.push("objectFit", "objectPosition");
+  }
   if (input.layer.kind === "text" || input.layer.kind === "caption" || input.layer.kind === "motion-component") {
     defaultAllowedEdits.push("text");
   }
@@ -573,6 +658,82 @@ export function addArtifactLayer(input: {
     status: input.artifact.status === "rendered" ? "preview-ready" : input.artifact.status,
     editableLayers: [...input.artifact.editableLayers, newLayer],
     history: [...input.artifact.history, edit],
+    redoStack: [],
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+/**
+ * Editroom MCPDraft-inspired atomic batch transaction:
+ * Applies all operations against an in-memory draft copy first. If any operation fails,
+ * throws without mutating the original artifact. On success, collapses all resulting edits
+ * into a single revision bump and a single atomic undo step.
+ */
+export function applyArtifactBatch(input: {
+  artifact: VisualArtifact;
+  baseRevision: number;
+  label?: string | undefined;
+  operations: ArtifactBatchOperation[];
+  editId?: string;
+}): VisualArtifact {
+  if (input.baseRevision !== input.artifact.editRevision) {
+    throw new Error(`Artifact revision conflict: expected ${input.artifact.editRevision}, received ${input.baseRevision}.`);
+  }
+  if (!input.operations.length) return input.artifact;
+
+  let draft = input.artifact;
+  const collectedEdits: AtomicArtifactEdit[] = [];
+
+  for (let i = 0; i < input.operations.length; i += 1) {
+    const op = input.operations[i]!;
+    const beforeHistoryLen = draft.history.length;
+    if (op.type === "update_layer") {
+      draft = updateArtifactLayer({
+        artifact: draft,
+        baseRevision: draft.editRevision,
+        layerId: op.layerId,
+        patch: op.patch,
+        editId: `${input.editId ?? `edit-${input.artifact.editRevision + 1}`}-${i + 1}`,
+      });
+    } else if (op.type === "split_layer") {
+      draft = splitArtifactLayer({
+        artifact: draft,
+        baseRevision: draft.editRevision,
+        layerId: op.layerId,
+        splitFrame: op.splitFrame,
+        editId: `${input.editId ?? `edit-${input.artifact.editRevision + 1}`}-${i + 1}`,
+      });
+    } else if (op.type === "delete_layer") {
+      draft = deleteArtifactLayer({
+        artifact: draft,
+        baseRevision: draft.editRevision,
+        layerId: op.layerId,
+        editId: `${input.editId ?? `edit-${input.artifact.editRevision + 1}`}-${i + 1}`,
+      });
+    }
+    if (draft.history.length > beforeHistoryLen) {
+      const added = draft.history.at(-1);
+      if (added && added.kind !== "batch") collectedEdits.push(added);
+    }
+  }
+
+  if (collectedEdits.length === 0) return input.artifact;
+
+  const finalEdit: ArtifactEdit = collectedEdits.length === 1
+    ? collectedEdits[0]!
+    : {
+        id: input.editId ?? `edit-${input.artifact.editRevision + 1}`,
+        kind: "batch",
+        ...(input.label ? { label: input.label } : {}),
+        edits: collectedEdits,
+        createdAt: new Date().toISOString(),
+      };
+
+  return visualArtifactSchema.parse({
+    ...draft,
+    editRevision: input.artifact.editRevision + 1,
+    status: input.artifact.status === "rendered" ? "preview-ready" : input.artifact.status,
+    history: [...input.artifact.history, finalEdit],
     redoStack: [],
     updatedAt: new Date().toISOString(),
   });

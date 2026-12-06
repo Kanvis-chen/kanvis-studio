@@ -28,10 +28,13 @@ describe("editorShortcutAction", () => {
     expect(editorShortcutAction({ key: "A", ctrlKey: true, shiftKey: true })).toBe("deselect-all");
   });
 
-  it("Ctrl+Z = undo；Ctrl+Shift+Z / Ctrl+Y = redo", () => {
+  it("Ctrl+Z = undo；Ctrl+Shift+Z / Ctrl+Y = redo（含中文输入法 Process 兼容）", () => {
     expect(editorShortcutAction({ key: "z", ctrlKey: true })).toBe("undo");
     expect(editorShortcutAction({ key: "z", ctrlKey: true, shiftKey: true })).toBe("redo");
     expect(editorShortcutAction({ key: "y", ctrlKey: true })).toBe("redo");
+    expect(editorShortcutAction({ key: "Process", code: "KeyZ", ctrlKey: true })).toBe("undo");
+    expect(editorShortcutAction({ key: "Process", code: "KeyZ", ctrlKey: true, shiftKey: true })).toBe("redo");
+    expect(editorShortcutAction({ key: "Process", code: "KeyY", ctrlKey: true })).toBe("redo");
   });
 
   it("单字母键映射：L 倍速 / K 暂停 / H 平移 / S 吸附 / M 静音 / F 全屏 / V 左面板 / C 分割", () => {
@@ -65,6 +68,13 @@ describe("editorShortcutAction", () => {
 
   it("Ctrl+D = duplicate-clip", () => {
     expect(editorShortcutAction({ key: "d", ctrlKey: true })).toBe("duplicate-clip");
+  });
+
+  it("OpenFilm 扩展快捷键：Shift+M 标记 / Shift+E 停用 / Ctrl+Shift+C 复制属性 / Ctrl+Shift+V 粘贴属性", () => {
+    expect(editorShortcutAction({ key: "M", shiftKey: true })).toBe("toggle-marker");
+    expect(editorShortcutAction({ key: "E", shiftKey: true })).toBe("toggle-disable");
+    expect(editorShortcutAction({ key: "C", ctrlKey: true, shiftKey: true })).toBe("copy-attributes");
+    expect(editorShortcutAction({ key: "V", metaKey: true, shiftKey: true })).toBe("paste-attributes");
   });
 
   it("未识别的按键返回 null（不误派发）", () => {

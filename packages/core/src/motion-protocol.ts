@@ -61,7 +61,10 @@ const standardIds = new Set(STANDARD_MOTION_CATALOG.map((item) => item.id));
 const BUILT_IN_MOTION_CATALOG = [
   ...STANDARD_MOTION_CATALOG.map((item) => {
     const legacy = legacyById.get(item.id);
-    return legacy ? { ...item, ...legacy, propsSchema: { ...item.propsSchema, ...legacy.propsSchema } } : item;
+    const timingSchema: Record<string, MotionPropSchema> = item.id === 'ChapterMarker'
+      ? { chapters: { type: 'text', label: '章节（名称;开始秒;结束秒，以 | 分隔）' } }
+      : item.id === 'CaptionHighlight' ? { lines: { type: 'text', label: '字幕（每行：开始秒|结束秒|文字）' } } : {};
+    return legacy ? { ...item, ...legacy, propsSchema: { ...item.propsSchema, ...legacy.propsSchema, ...timingSchema } } : item;
   }),
   ...LEGACY_BUILT_IN_MOTION_CATALOG.filter((item) => !standardIds.has(item.id)),
 ];

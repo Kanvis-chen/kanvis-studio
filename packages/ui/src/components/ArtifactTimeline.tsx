@@ -6,8 +6,8 @@
  * Inline caption editing and drag state machine refined following the
  * architecture patterns documented by OpenChatCut (patterns only, no code).
  */
-import type { Caption, EditableLayer, EditableLayerPatch, VisualArtifact } from "@visualhyper/core";
-import { Eye, EyeOff, Lock, LockOpen, Minus, Plus, Scissors, Trash2, Volume2, VolumeX, ZoomIn } from "lucide-react";
+import { MARKER_PAINT, type Caption, type EditableLayer, type EditableLayerPatch, type TimelineMarker, type VisualArtifact } from "@visualhyper/core";
+import { Bookmark, Eye, EyeOff, Lock, LockOpen, Minus, Plus, Scissors, Trash2, Volume2, VolumeX, ZoomIn } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 
 import { resolveTrackControls, useEditorStore } from "../store";
@@ -207,7 +207,7 @@ export function parseTimecodeInput(input: string, fps: number): number | null {
   return Math.max(0, Math.round(seconds * fps));
 }
 
-export function ArtifactTimeline({ artifact, selectedLayerIds, currentFrame, onSelectLayers, onSeek, onCommit, onSplit, onDelete, playing, onPlayingChange, onHoverPreview }: {
+export function ArtifactTimeline({ artifact, selectedLayerIds, currentFrame, onSelectLayers, onSeek, onCommit, onSplit, onDelete, playing, onPlayingChange, onHoverPreview, replayRevealSet, freshLayerId, markers = [], onToggleMarker, onRemoveMarker, onToggleDisable, onCopyAttributes, onOpenPasteAttributes, canPasteAttributes }: {
   artifact: VisualArtifact;
   // M1 多选（spec 4.3.2）：选中图层用数组表达，支持框选 / Ctrl 点选 / Shift 连续选。
   // 数组最后一个 = 最近选中 = 主选（剪映语义），供单选语义场景（分割/ripple/Inspector 高亮）使用。
@@ -223,6 +223,15 @@ export function ArtifactTimeline({ artifact, selectedLayerIds, currentFrame, onS
   onPlayingChange?: (playing: boolean) => void;
   // M4 任务 4：hover 预览帧桥接口（默认关闭：不传则不派发，避免无监听者时频繁 postMessage）。
   onHoverPreview?: (frame: number | null) => void;
+  replayRevealSet?: ReadonlySet<string> | null;
+  freshLayerId?: string | null;
+  markers?: TimelineMarker[];
+  onToggleMarker?: (frame?: number) => void;
+  onRemoveMarker?: (id: string) => void;
+  onToggleDisable?: (layerId: string) => void;
+  onCopyAttributes?: (layerId: string) => void;
+  onOpenPasteAttributes?: () => void;
+  canPasteAttributes?: boolean;
 }) {
   const canvas = artifact.canvas;
   // 剪映默认折叠模式：仅保留 4 条大轨道（特效/字幕/画面/音频），不再提供专业轨道切换
@@ -415,6 +424,7 @@ export function ArtifactTimeline({ artifact, selectedLayerIds, currentFrame, onS
   }, [zoom]);
   const visibleLayers = artifact.editableLayers.filter((layer) => !layer.deleted);
   const effectLayers = visibleLayers.filter((layer) => !["caption", "video", "audio", "image"].includes(layer.kind));
+  const captionLayers = visibleLayers.filter((layer) => layer.kind === "caption");
   const mediaLayers = visibleLayers.filter((layer) => layer.kind === "video" || layer.kind === "image");
   const audioLayers = visibleLayers.filter((layer) => layer.kind === "audio");
   // 折叠模式引用：画面组所有图层（用于堆叠徽章总数 / 未来可能的组信息聚合）
@@ -427,14 +437,14 @@ export function ArtifactTimeline({ artifact, selectedLayerIds, currentFrame, onS
   // 3) 判定轨道当前状态：只要有 1 个 hidden 就显示为 active
   type TrackRow = { id: string; category: "effect" | "caption" | "media" | "audio"; label: string; layers: EditableLayer[]; count: number; kindHint: "visual" | "audio"; accent: string };
   function isTrackHidden(track: TrackRow): boolean {
-    if (track.category === "caption") return false; // 字幕隐藏功能在逐句控件里
+    if (track.category === "caption" && track.layers.length === 0) return false;
     return track.layers.some((layer) => {
       const state = trackControls[layer.id];
       return state?.hidden ?? false;
     });
   }
   function isTrackLocked(track: TrackRow): boolean {
-    if (track.category === "caption" || track.category === "audio") return false;
+    if ((track.category === "caption" && track.layers.length === 0) || track.category === "audio") return false;
     return track.layers.some((layer) => layer.locked);
   }
   function isTrackMuted(track: TrackRow): boolean {
@@ -477,35 +487,68 @@ export function ArtifactTimeline({ artifact, selectedLayerIds, currentFrame, onS
   const pushToast = useEditorStore((store) => store.pushToast);
   const captions = project?.captions ?? [];
   const projectDurationMs = project?.settings.durationMs ?? Math.round((canvas?.durationFrames ?? 1) / fps * 1_000);
-  // Overlay 式车道：把彼此不相交的片段放入同一行，重叠时才创建下一行。
-  // 这让长项目保持紧凑，也让每张卡的相对时间关系一眼可见。
-  const visualLanes = packTimelineLanes([...effectLayers, ...mediaLayers]);
+  // 语义化多轨车道（分镜动效 / 角标贴片 / 数字人画中画 / 双语字幕 / 口播与音乐）
+  const sceneMotionLayers = visibleLayers.filter((layer) => layer.kind === "motion-graphic");
+  const badgeOverlayLayers = visibleLayers.filter((layer) => layer.kind === "text" || layer.kind === "shape" || layer.kind === "motion-component");
+  const sceneLanes = packTimelineLanes(sceneMotionLayers);
+  const badgeLanes = packTimelineLanes(badgeOverlayLayers);
+  const mediaLanes = packTimelineLanes(mediaLayers);
+  const captionLanes = captions.length === 0 && captionLayers.length > 0 ? packTimelineLanes(captionLayers) : [];
   const audioLanes = packTimelineLanes(audioLayers);
+  const captionTrackRows: TrackRow[] = captionLanes.length > 0
+    ? captionLanes.map((layers, idx) => ({
+        id: idx === 0 ? "caption" : `caption-${idx + 1}`,
+        category: "caption" as const,
+        label: captionLanes.length > 1 ? `双语字幕 ${idx + 1}` : "双语字幕",
+        layers,
+        count: layers.length,
+        kindHint: "visual" as const,
+        accent: "#f59e0b",
+      }))
+    : [{ id: "caption", category: "caption" as const, label: "双语字幕", layers: captionLayers, count: captions.length + captionLayers.length, kindHint: "visual" as const, accent: "#f59e0b" }];
   const trackRows: TrackRow[] = [
-    ...visualLanes.map((layers, idx) => ({
-      id: `visual-${idx + 1}`,
+    ...badgeLanes.map((layers, idx) => ({
+      id: `badge-${idx + 1}`,
       category: "effect" as const,
-      label: `视觉轨道 ${idx + 1}`,
+      label: badgeLanes.length > 1 ? `角标贴片 ${idx + 1}` : "角标贴片",
+      layers,
+      count: layers.length,
+      kindHint: "visual" as const,
+      accent: "#0ea5e9",
+    })),
+    ...sceneLanes.map((layers, idx) => ({
+      id: `scene-${idx + 1}`,
+      category: "effect" as const,
+      label: sceneLanes.length > 1 ? `分镜动效 ${idx + 1}` : "分镜动效",
       layers,
       count: layers.length,
       kindHint: "visual" as const,
       accent: "#8b5cf6",
     })),
-    { id: "caption", category: "caption" as const, label: "字幕", layers: [], count: captions.length, kindHint: "visual" as const, accent: "#f59e0b" },
+    ...captionTrackRows,
+    ...mediaLanes.map((layers, idx) => ({
+      id: `media-${idx + 1}`,
+      category: "media" as const,
+      label: mediaLanes.length > 1 ? `数字人画中画 ${idx + 1}` : "数字人主轨 / PIP",
+      layers,
+      count: layers.length,
+      kindHint: "visual" as const,
+      accent: "#3b82f6",
+    })),
     ...audioLanes.map((layers, idx) => ({
       id: `audio-${idx + 1}`,
       category: "audio" as const,
-      label: `音频轨道 ${idx + 1}`,
+      label: layers[0]?.name?.includes("音乐") ? "背景音乐" : layers[0]?.name?.includes("口播") ? "口播配音" : `音频轨道 ${idx + 1}`,
       layers,
       count: layers.length,
       kindHint: "audio" as const,
-      accent: "#10b981",
+      accent: idx === 0 ? "#a855f7" : "#10b981",
     })),
   ];
   // 头部统计用的分类汇总（不随特效拆分为多行）
   const categoryStats = [
     { id: "effect", label: "特效", count: effectLayers.length, accent: "#8b5cf6" },
-    { id: "caption", label: "字幕", count: captions.length, accent: "#f59e0b" },
+    { id: "caption", label: "字幕", count: captions.length + captionLayers.length, accent: "#f59e0b" },
     { id: "media", label: "画面", count: mediaLayers.length, accent: "#06b6d4" },
     { id: "audio", label: "音频", count: audioLayers.length, accent: "#10b981" },
   ];
@@ -1232,16 +1275,34 @@ export function ArtifactTimeline({ artifact, selectedLayerIds, currentFrame, onS
     const isHidden = resolved.hidden;
     const isMuted = resolved.muted;
     // M2 任务 2：音频片段用确定性波形背景（零节点）；视频/图像用 CSS 渐变（media-lane / kind-image 规则）
-    const clipStyle: React.CSSProperties = { left, width: clipWidth, touchAction: "none", userSelect: "none" };
+    const separatedWidth = Math.max(12, clipWidth - 3);
+    const isUnrevealed = Boolean(replayRevealSet && !replayRevealSet.has(layer.id));
+    const isFreshBuilt = freshLayerId === layer.id;
+    const clipStyle: React.CSSProperties = { left, width: separatedWidth, touchAction: "none", userSelect: "none" };
     if (layer.kind === "audio") {
       clipStyle.backgroundImage = audioWaveformBg(layer.id);
+    } else if (layer.kind === "caption") {
+      clipStyle.backgroundColor = "rgba(217, 119, 6, 0.24)";
+      clipStyle.boxShadow = "inset 3px 0 0 0 #f59e0b";
+      clipStyle.borderColor = "rgba(251, 191, 36, 0.55)";
+      clipStyle.color = "#fef3c7";
+    } else if (layer.kind === "motion-graphic") {
+      clipStyle.backgroundColor = "rgba(124, 58, 237, 0.28)";
+      clipStyle.boxShadow = "inset 3px 0 0 0 #a78bfa";
+      clipStyle.borderColor = "rgba(167, 139, 250, 0.58)";
+      clipStyle.color = "#ede9fe";
+    } else if (layer.kind === "text" || layer.kind === "shape" || layer.kind === "motion-component") {
+      clipStyle.backgroundColor = "rgba(14, 165, 233, 0.24)";
+      clipStyle.boxShadow = "inset 3px 0 0 0 #38bdf8";
+      clipStyle.borderColor = "rgba(56, 189, 248, 0.55)";
+      clipStyle.color = "#e0f2fe";
     } else if (layer.kind === "video" || layer.kind === "image") {
       // 内联背景确保视频条可见（CSS media-lane 规则在堆叠 wrapper 内可能不生效）
-      clipStyle.backgroundColor = "rgba(45,91,180,.72)";
-      clipStyle.backgroundImage = "linear-gradient(90deg, rgba(255,255,255,.12) 0 18%, rgba(255,255,255,.03) 18% 38%, rgba(255,255,255,.14) 38% 58%, rgba(255,255,255,.04) 58% 78%, rgba(255,255,255,.12) 78% 100%), linear-gradient(180deg, rgba(255,255,255,.10), transparent 46%)";
-      clipStyle.boxShadow = "inset 3px 0 0 0 #5d95ff";
-      clipStyle.borderColor = "rgba(93,149,255,.58)";
-      clipStyle.color = "#eaf1ff";
+      clipStyle.backgroundColor = "rgba(37, 99, 235, 0.36)";
+      clipStyle.backgroundImage = "linear-gradient(90deg, rgba(255,255,255,.10) 0 18%, rgba(255,255,255,.02) 18% 38%, rgba(255,255,255,.11) 38% 58%, rgba(255,255,255,.03) 58% 78%, rgba(255,255,255,.10) 78% 100%), linear-gradient(180deg, rgba(255,255,255,.08), transparent 46%)";
+      clipStyle.boxShadow = "inset 3px 0 0 0 #60a5fa";
+      clipStyle.borderColor = "rgba(96, 165, 250, 0.58)";
+      clipStyle.color = "#eff6ff";
     }
     if (isGhostTarget) {
       // 原位置降透明度（仍占位），让 dragGhost 透出在上方
@@ -1251,7 +1312,7 @@ export function ArtifactTimeline({ artifact, selectedLayerIds, currentFrame, onS
     return (
       <>
         <div
-          className={`artifact-track-clip ${layer.kind === "image" ? "kind-image" : ""} ${isSelected ? "active" : ""} ${layer.locked ? "locked" : ""} ${isHidden ? "is-hidden" : ""} ${isMuted ? "is-muted" : ""} ${isGhostTarget ? "is-ghost-source" : ""}`}
+          className={`artifact-track-clip ${layer.kind === "image" ? "kind-image" : ""} ${isSelected ? "active" : ""} ${layer.locked ? "locked" : ""} ${!layer.visible ? "is-disabled" : ""} ${isHidden ? "is-hidden" : ""} ${isMuted ? "is-muted" : ""} ${isGhostTarget ? "is-ghost-source" : ""} ${isUnrevealed ? "is-unrevealed-build" : ""} ${isFreshBuilt ? "is-fresh-built" : ""}`}
           key={layer.id}
           data-layer-id={layer.id}
           onClick={(event) => {
@@ -1271,7 +1332,7 @@ export function ArtifactTimeline({ artifact, selectedLayerIds, currentFrame, onS
           role="button"
           tabIndex={0}
           style={clipStyle}
-          title={`${layer.name ?? layer.id} · ${formatTime(value.startFrame / fps)}${isHidden ? " · 已隐藏" : ""}${isMuted ? " · 已静音" : ""}`}
+          title={`${layer.name ?? layer.id} · ${formatTime(value.startFrame / fps)}${!layer.visible ? " · 已停用 (Shift+E)" : ""}${isHidden ? " · 已隐藏" : ""}${isMuted ? " · 已静音" : ""}`}
         >
           {canEdit ? <div className="timeline-trim-handle start" onPointerDown={(event) => startDrag(event, layer, "trim-start")} role="button" aria-label="裁切起点" /> : null}
           <span className="clip-label">{layer.name ?? layer.text ?? layer.id}</span>
@@ -1481,6 +1542,7 @@ export function ArtifactTimeline({ artifact, selectedLayerIds, currentFrame, onS
         <button aria-label="在播放头处分割选中片段" className="timeline-split-button" disabled={!canSplitSelected} onClick={() => { if (selectedCaption) void splitCaption(selectedCaption, splitTimeMs); else if (selectedLayer) void onSplit(selectedLayer.id, currentFrame); }} title={canSplitSelected ? `${selectedCaption ? "分割字幕" : "分割片段"}（Ctrl+B）` : "把播放头放到选中片段内部"} type="button"><Scissors size={12} />分割</button>
         <button aria-label="删除选中片段" className="timeline-delete-button" disabled={(selectedCaption ? false : (!selectedLayer || selectedLayer.locked))} onClick={() => { if (selectedCaption) { void commitProject([{ type: "caption.delete", captionId: selectedCaption.id }], "删除字幕"); setSelectedCaptionId(null); } else if (selectedLayerIds.length) { selectedLayerIds.forEach((id) => { const candidate = visibleLayers.find((layer) => layer.id === id && !layer.deleted); if (candidate && !candidate.locked) void onDelete(id); }); } }} title={selectedCaption ? "删除该段字幕（Delete）" : selectedLayerIds.length > 1 ? `删除选中的 ${selectedLayerIds.length} 个片段（Delete）` : selectedLayer?.locked ? "锁定片段不能删除" : "删除片段（Delete）"} type="button"><Trash2 size={12} /></button>
         <button aria-label="波纹删除选中片段" className="timeline-ripple-delete-button" disabled={Boolean(selectedCaption) || !selectedLayer || selectedLayer.locked} onClick={() => { if (selectedLayer) void rippleDelete(selectedLayer.id); }} title={selectedCaption ? "字幕暂不支持波纹删除，请用普通删除" : selectedLayer?.locked ? "锁定片段不能波纹删除" : "波纹删除片段（Shift+Delete）"} type="button"><Trash2 size={12} /></button>
+        {onToggleMarker ? <button aria-label="在播放头添加或移除标记" className={`timeline-marker-btn ${markers.some((m) => Math.abs(m.frame - currentFrame) <= 2) ? "active" : ""}`} onClick={() => onToggleMarker(currentFrame)} title="在当前帧添加/移除时间线标记（Shift+M）" type="button"><Bookmark size={12} />{markers.length ? <span>{markers.length}</span> : null}</button> : null}
         <button aria-label="缩小时间轴" className="timeline-zoom-btn" onClick={() => setZoom((value) => Math.max(MIN_ZOOM, value / 1.35))} type="button"><Minus size={12} /></button>
         <input aria-label="时间轴缩放" className="timeline-zoom-slider" max={MAX_ZOOM} min={MIN_ZOOM} step={0.01} type="range" value={zoom} onChange={(event) => setZoom(Number(event.target.value))} />
         <button aria-label="放大时间轴" className="timeline-zoom-btn" onClick={() => setZoom((value) => Math.min(MAX_ZOOM, value * 1.35))} type="button"><Plus size={12} /></button>
@@ -1619,6 +1681,23 @@ export function ArtifactTimeline({ artifact, selectedLayerIds, currentFrame, onS
                 </div>
               );
             })}
+            {markers.map((marker) => {
+              const left = marker.frame * pxPerFrame;
+              const paint = MARKER_PAINT[marker.color] ?? MARKER_PAINT.yellow;
+              return (
+                <button
+                  key={marker.id}
+                  type="button"
+                  className="timeline-marker-pin"
+                  style={{ left, "--marker-color": paint } as React.CSSProperties}
+                  title={`${marker.name || "审片标记"} · ${formatTime(marker.frame / fps)}（点击跳转 · 右键删除）`}
+                  onPointerDown={(e) => { e.stopPropagation(); onSeek(marker.frame); }}
+                  onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onRemoveMarker?.(marker.id); }}
+                >
+                  <span className="timeline-marker-head" />
+                </button>
+              );
+            })}
           </div>
           <div className="timeline-playhead" style={{ left: currentFrame * pxPerFrame }}>
             <span className="timeline-playhead-grip" onPointerDown={startScrub} role="button" aria-label="拖动播放头" />
@@ -1654,7 +1733,10 @@ export function ArtifactTimeline({ artifact, selectedLayerIds, currentFrame, onS
                 }}
               >
                 {track.category === "caption" ? (
-                  renderCaptionClips()
+                  <>
+                    {renderCaptionClips()}
+                    {track.layers.map((layer) => <Fragment key={layer.id}>{renderClip(layer)}</Fragment>)}
+                  </>
                 ) : (
                   track.layers.map((layer) => <Fragment key={layer.id}>{renderClip(layer)}</Fragment>)
                 )}
@@ -1697,21 +1779,25 @@ export function ArtifactTimeline({ artifact, selectedLayerIds, currentFrame, onS
       aria-label="拖拽调整时间线高度"
       tabIndex={-1}
     />
-    <footer className="timeline-help">空格 播放 · L 倍速 · K 暂停 · ←/→ 逐帧 · Shift+←/→ 逐秒 · Ctrl+B 分割 · Delete 删除 · Shift+Delete 波纹删除 · Ctrl+A 全选 · H 平移 · S 吸附 · Ctrl± 缩放 · 双击字幕编辑 · 右键出菜单 · Alt 拖动关闭吸附</footer>
+    <footer className="timeline-help">空格 播放 · L 倍速 · K 暂停 · ←/→ 逐帧 · Ctrl+B 分割 · Shift+E 停用 · Shift+M 标点 · Ctrl+Shift+C/V 复制粘贴属性 · Delete 删除 · Shift+Delete 波纹删除 · S 吸附</footer>
     {ctxMenu ? (() => {
       const isCaption = ctxMenu.kind === "caption";
       const layerItem = isCaption ? undefined : visibleLayers.find((l) => l.id === ctxMenu.id);
       const capItem = isCaption ? captions.find((c) => c.id === ctxMenu.id) : undefined;
       const canSplit = isCaption ? (capItem ? canSplitCaptionAtMs(capItem, splitTimeMs) : false) : (layerItem ? canSplitLayerAtFrame(layerItem, currentFrame) : false);
       // H8: 右键菜单在视口边缘时自动翻转，避免被窗口截断
-      const menuLeft = ctxMenu.x + 160 > window.innerWidth ? Math.max(8, ctxMenu.x - 160) : ctxMenu.x;
-      const menuTop = ctxMenu.y + 180 > window.innerHeight ? Math.max(8, ctxMenu.y - 180) : ctxMenu.y;
+      const menuLeft = ctxMenu.x + 170 > window.innerWidth ? Math.max(8, ctxMenu.x - 170) : ctxMenu.x;
+      const menuTop = ctxMenu.y + 240 > window.innerHeight ? Math.max(8, ctxMenu.y - 240) : ctxMenu.y;
       return (
         <div className="timeline-context-menu" role="menu" style={{ left: menuLeft, top: menuTop }}>
           <button type="button" disabled={!canSplit} onPointerDown={(event) => { event.stopPropagation(); setCtxMenu(null); if (isCaption && capItem) void splitCaption(capItem, splitTimeMs); else if (layerItem) void onSplit(layerItem.id, currentFrame); }}>{isCaption ? "分割字幕" : "分割片段"}</button>
           <button type="button" disabled={isCaption ? false : (layerItem?.locked ?? true)} onPointerDown={(event) => { event.stopPropagation(); setCtxMenu(null); if (isCaption && capItem) { void commitProject([{ type: "caption.delete", captionId: capItem.id }], "删除字幕"); setSelectedCaptionId(null); } else if (layerItem) void onDelete(layerItem.id); }}>{isCaption ? "删除字幕" : "删除片段"}</button>
+          {!isCaption && layerItem ? <button type="button" disabled={layerItem.locked} onPointerDown={(event) => { event.stopPropagation(); setCtxMenu(null); onToggleDisable?.(layerItem.id); }}>{layerItem.visible ? "停用片段 (Shift+E)" : "启用片段 (Shift+E)"}</button> : null}
           {!isCaption && layerItem ? <button type="button" onPointerDown={(event) => { event.stopPropagation(); setCtxMenu(null); void onCommit(layerItem.id, { locked: !layerItem.locked }); }}>{layerItem.locked ? "解锁片段" : "锁定片段"}</button> : null}
+          {!isCaption && layerItem && onCopyAttributes ? <button type="button" onPointerDown={(event) => { event.stopPropagation(); setCtxMenu(null); onCopyAttributes(layerItem.id); }}>复制属性 (Ctrl+Shift+C)</button> : null}
+          {!isCaption && layerItem && onOpenPasteAttributes ? <button type="button" disabled={!canPasteAttributes} onPointerDown={(event) => { event.stopPropagation(); setCtxMenu(null); onOpenPasteAttributes(); }}>选择性粘贴属性 (Ctrl+Shift+V)</button> : null}
           {isCaption && capItem ? <button type="button" onPointerDown={(event) => { event.stopPropagation(); setCtxMenu(null); void startCaptionEdit(capItem.id, capItem.text); }}>编辑字幕</button> : null}
+          {onToggleMarker ? <button type="button" onPointerDown={(event) => { event.stopPropagation(); setCtxMenu(null); onToggleMarker(currentFrame); }}>在此处添加/移除标记 (Shift+M)</button> : null}
           <div className="timeline-context-divider" />
           <button type="button" onPointerDown={(event) => { event.stopPropagation(); setCtxMenu(null); onSelectLayers(visibleLayers.filter((l) => !l.locked).map((l) => l.id)); }}>全选片段</button>
           <button type="button" disabled={!selectedLayerIds.length && !selectedCaptionId} onPointerDown={(event) => { event.stopPropagation(); setCtxMenu(null); onSelectLayers([]); setSelectedCaptionId(null); }}>取消全选</button>

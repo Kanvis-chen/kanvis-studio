@@ -4,6 +4,14 @@
 
 Kanvis Studio is the standalone editing workbench that powers [Kanvis Video](https://github.com/Kanvis-chen/kanvis-video). It can also be embedded into other applications (Codex plugin, Obsidian plugin coming soon, or any web app via the MCP/HTTP API).
 
+<p align="center">
+  <a href="https://github.com/Kanvis-chen/kanvis-studio#quick-start">
+    <img src="demo/kanvis-tutorial-promo/media/demo-poster.jpg" alt="打开 Kanvis Studio 教程成片演示" width="720" />
+  </a>
+  <br />
+  <em>Clone 后运行 <code>pnpm start</code>，监视器上的「全屏演示导出」就是这条教程成片按钮。</em>
+</p>
+
 ## What it does
 
 - **CapCut-aligned timeline** — always-visible multi-track timeline with drag, trim, ripple delete, magnetic snapping, and J/K/L playback shortcuts
@@ -26,15 +34,24 @@ pnpm build
 pnpm start
 ```
 
-Open the URL printed in the terminal. A privacy-safe demo fixture is included for local verification.
+`pnpm start` opens the browser workbench and **automatically loads** the bundled tutorial film at `demo/kanvis-tutorial-promo`:
 
-### Open a project
+- Timeline already contains the talking-head underlay plus **code-based, draggable, editable** motion-component layers
+- Press play / Space to watch the cut without creating anything
+- The monitor button **全屏演示导出** is this film: it shows a live thumbnail of the current preview and opens the fullscreen code-to-timeline demo
+- Template center lists the official motion templates; each can be previewed and applied onto the timeline
+- `pnpm start:50fx` still opens the 50-lens catalog project at `demo/50fx-showcase`
+
+The terminal prints the local URL (typically `http://127.0.0.1:19450/`).
+
+### Open another project
+
+`pnpm start` already passes `--project` to the CLI. To open a different folder, call the binary directly:
 
 ```bash
-# Open a specific project directory
-pnpm start --project /path/to/your/project
-
-# Or open from the MCP/HTTP API
+node ./bin/visualhyper.mjs start --project /path/to/your/project
+# sample fixture
+pnpm start:sample
 ```
 
 ## Architecture
@@ -99,6 +116,16 @@ pnpm build
 pnpm test        # run unit tests
 pnpm dev         # start dev server with HMR
 ```
+
+
+## 支持作者与答疑
+
+若本开源工作台对你有帮助，可一次性买断加入永久答疑群（399 元，不是年费），并附赠知识库。
+
+- 说明与购买：[微信文章](https://mp.weixin.qq.com/s/4dPWx-6p5-vXBbEScx5U3w)
+- 付款后加微信 `CXYX011`（备注「社群」）
+
+详情以文章为准，请勿仅凭此处摘要下单。
 
 ## License
 

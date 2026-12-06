@@ -1,6 +1,7 @@
 import { Check, Film, Play, Send, SlidersHorizontal } from "lucide-react";
 
 import { useEditorStore } from "../store";
+import { KANVIS_CONSULT_URL } from "../website";
 
 const steps = [
   { label: "选择制作方式", icon: Film },
@@ -34,7 +35,7 @@ export function StepRail() {
         </div>
         <span className="step-hint"> Kanvis Studio</span>
         <div className="rail-promo">
-          <a href="https://kanvis-chen.github.io/kanvis-homepage/#services" target="_blank" rel="noopener noreferrer">
+          <a href={KANVIS_CONSULT_URL} target="_blank" rel="noopener noreferrer">
             <span>预约 Kanvis 内容诊断</span>
             <span className="promo-arrow">↗</span>
           </a>

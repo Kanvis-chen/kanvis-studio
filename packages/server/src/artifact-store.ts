@@ -5,9 +5,11 @@ import path from "node:path";
 
 import {
   addArtifactLayer,
+  applyArtifactBatch,
   deleteArtifactLayer,
   redoArtifactEdit,
   renderMotionComponentSvg,
+  motionSvgRuntimeSource,
   RevisionConflictError,
   splitArtifactLayer,
   undoArtifactEdit,
@@ -15,6 +17,7 @@ import {
   updateArtifactParameter,
   visualArtifactSchema,
   visualHyperProjectSchema,
+  type ArtifactBatchOperation,
   type EditableLayer,
   type EditableLayerPatch,
   type EditableParameterValue,
@@ -28,11 +31,12 @@ import { assertPathInside } from "./paths.js";
 const MAX_ARTIFACT_BYTES = 1024 * 1024;
 export const DEFAULT_ARTIFACT_FILE = "visualhyper.artifact.json";
 
-const EFFECT_KINDS = new Set<EditableLayer["kind"]>(["motion-graphic", "shape", "text", "caption"]);
+const EFFECT_KINDS = new Set<EditableLayer["kind"]>(["motion-graphic", "motion-component", "shape", "text", "caption"]);
 const MEDIA_KINDS = new Set<EditableLayer["kind"]>(["video", "audio", "image"]);
-const BASE_EDITABLE_PROPS: EditableLayer["allowedEdits"] = ["startFrame", "durationFrames", "x", "y", "width", "height", "rotation", "opacity", "visible", "locked"];
-const TIMING_EDITABLE_PROPS: EditableLayer["allowedEdits"] = ["startFrame", "durationFrames"];
-const TEXT_EDITABLE_PROPS: EditableLayer["allowedEdits"] = ["text"];
+const BASE_EDITABLE_PROPS: EditableLayer["allowedEdits"] = ["startFrame", "durationFrames", "x", "y", "width", "height", "rotation", "opacity", "visible", "locked", "borderRadius", "textStyle", "motionProps"];
+const TIMING_EDITABLE_PROPS: EditableLayer["allowedEdits"] = ["startFrame", "durationFrames", "visible", "locked"];
+const VISUAL_MEDIA_PROPS: EditableLayer["allowedEdits"] = ["startFrame", "durationFrames", "x", "y", "width", "height", "rotation", "opacity", "visible", "locked", "borderRadius", "objectFit"];
+const TEXT_EDITABLE_PROPS: EditableLayer["allowedEdits"] = ["text", "textStyle"];
 const GENERATED_OVERLAY_START = "<!-- KANVIS_GENERATED_OVERLAY_START -->";
 const GENERATED_OVERLAY_END = "<!-- KANVIS_GENERATED_OVERLAY_END -->";
 
@@ -107,7 +111,7 @@ function synthesizeLayersFromProject(artifact: VisualArtifact, project: VisualHy
       visible: true,
       deleted: false,
       locked: false,
-      allowedEdits: [...TIMING_EDITABLE_PROPS, "x", "y", "width", "height", "opacity", "visible", "locked"],
+      allowedEdits: [...new Set([...TIMING_EDITABLE_PROPS, "x", "y", "width", "height", "opacity"])] as EditableLayer["allowedEdits"],
     });
   }
 
@@ -122,18 +126,22 @@ function ensureLayerEditability(artifact: VisualArtifact): VisualArtifact {
   let changed = false;
   const layers = artifact.editableLayers.map((layer) => {
     if (layer.locked || (!EFFECT_KINDS.has(layer.kind) && !MEDIA_KINDS.has(layer.kind))) return layer;
-    const expectedBase = EFFECT_KINDS.has(layer.kind) ? BASE_EDITABLE_PROPS : TIMING_EDITABLE_PROPS;
+    const expectedBase = EFFECT_KINDS.has(layer.kind)
+      ? BASE_EDITABLE_PROPS
+      : (layer.kind === "video" || layer.kind === "image")
+        ? VISUAL_MEDIA_PROPS
+        : TIMING_EDITABLE_PROPS;
     const missingBase = expectedBase.filter((prop) => !layer.allowedEdits.includes(prop));
     const ownsText = layer.kind === "text" || (layer.kind === "caption" && typeof layer.text === "string");
     const needsText = ownsText && !layer.allowedEdits.includes("text");
     const removesSyntheticText = !ownsText && layer.allowedEdits.includes("text");
     if (!missingBase.length && !needsText && !removesSyntheticText) return layer;
     changed = true;
-    const nextAllowed: EditableLayer["allowedEdits"] = [
+    const nextAllowed = [...new Set([
       ...layer.allowedEdits.filter((property) => property !== "text" || ownsText),
       ...missingBase,
       ...(needsText ? TEXT_EDITABLE_PROPS : []),
-    ];
+    ])] as EditableLayer["allowedEdits"];
     return { ...layer, allowedEdits: nextAllowed };
   });
   if (!changed) return artifact;
@@ -370,9 +378,19 @@ export class ArtifactStore {
       const current = await this.load();
       if (!current?.artifact.canvas) return false;
       const htmlFile = assertPathInside(this.projectDir, path.join(current.engineProjectDir, "index.html"));
+      const info = await stat(htmlFile).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      if (!info || !info.isFile()) return false;
       const source = await readFile(htmlFile, "utf8");
       const canvas = current.artifact.canvas;
-      const generatedLayers = current.artifact.editableLayers.filter((layer) => !layer.deleted && layer.visible && (layer.kind === "motion-component" || Boolean(layer.assetId)));
+      const generatedLayers = current.artifact.editableLayers.filter((layer) => !layer.deleted && layer.visible && (layer.kind === "motion-component" || layer.kind === "caption" || Boolean(layer.assetId))).map(layer => layer.kind === "caption" ? {
+        ...layer,
+        componentId: "CaptionHighlight",
+        backgroundOpacity: 0,
+        motionProps: {lines: project.captions.map(caption => `${caption.startMs / 1000 - layer.startFrame / canvas.fps}|${caption.endMs / 1000 - layer.startFrame / canvas.fps}|${caption.text}`).join("\n")},
+      } : layer);
       const markup = generatedLayers.map((layer) => {
         const asset = layer.assetId ? project.assets.find((item) => item.id === layer.assetId) : undefined;
         const assetPath = asset ? path.relative(current.engineProjectDir, path.join(this.projectDir, asset.relativePath)).split(path.sep).join("/") : "";
@@ -380,13 +398,24 @@ export class ArtifactStore {
         const visualStyle = `position:absolute;z-index:900;left:${layer.x}px;top:${layer.y}px;width:${layer.width}px;height:${layer.height}px;opacity:${layer.opacity};transform:rotate(${layer.rotation}deg);overflow:hidden;`;
         const base = `${attributes} style="${visualStyle}"`;
         if (asset?.kind === "image") return `<img ${attributes} src="${escapeHtml(assetPath)}" style="${visualStyle}object-fit:${escapeHtml(layer.objectFit ?? "cover")};" />`;
-        if (asset?.kind === "video") return `<video ${base} src="${escapeHtml(assetPath)}" playsinline muted></video>`;
+        if (asset?.kind === "video") return `<video ${attributes} class="clip" data-start="${layer.startFrame / canvas.fps}" data-duration="${layer.durationFrames / canvas.fps}" data-media-start="${(layer.mediaStartFrame ?? 0) / canvas.fps}" style="${visualStyle}object-fit:${escapeHtml(layer.objectFit ?? "contain")};object-position:${escapeHtml(layer.objectPosition ?? "center")};" src="${escapeHtml(assetPath)}" playsinline muted></video>`;
         if (asset?.kind === "audio") return "";
         const componentId = layer.componentId ?? "TitleReveal";
-        const content = renderMotionComponentSvg({ componentId, props: { ...(layer.motionProps ?? {}), backgroundOpacity: layer.backgroundOpacity ?? .82 }, frame: 18, width: layer.width, height: layer.height });
+        const content = renderMotionComponentSvg({ componentId, props: { ...(layer.motionProps ?? {}), fps: canvas.fps, backgroundOpacity: layer.backgroundOpacity ?? .82 }, frame: 0, width: layer.width, height: layer.height });
         return `<div ${base} data-component-id="${escapeHtml(componentId)}" class="kanvis-generated-motion">${content}</div>`;
       }).join("\n");
-      const block = `${GENERATED_OVERLAY_START}\n<style id="kanvis-generated-overlay-style">.kanvis-generated-motion{--p:0;box-sizing:border-box;transform-origin:center}.kanvis-generated-motion svg{width:100%;height:100%;display:block}</style>\n${markup}\n<script id="kanvis-generated-overlay-runtime">(()=>{const fps=${canvas.fps};const nodes=[...document.querySelectorAll('[data-kanvis-generated-layer]')];const render=t=>nodes.forEach(n=>{const start=Number(n.dataset.startFrame)/fps,duration=Number(n.dataset.durationFrames)/fps,p=Math.max(0,Math.min(1,(t-start)/Math.max(.001,duration))),e=1-Math.pow(1-Math.min(1,p*3),3);const active=t>=start&&t<start+duration;n.style.visibility=active?'visible':'hidden';n.style.setProperty('--p',String(e));n.style.opacity=String(e);n.style.transform='translateY('+((1-e)*28)+'px) scale('+(0.94+e*0.06)+')'});window.addEventListener('hf-seek',e=>render(Number(e.detail?.time||0)));render(0)})()</script>\n${GENERATED_OVERLAY_END}`;
+      const models = JSON.stringify(generatedLayers.map(layer => ({ id: layer.id, componentId: layer.componentId ?? "TitleReveal", props: { ...layer.motionProps, fps: canvas.fps, backgroundOpacity: layer.backgroundOpacity ?? .82 }, width: layer.width, height: layer.height }))).replace(/</g, "\\u003c");
+      const runtime = motionSvgRuntimeSource(generatedLayers.map(layer => layer.componentId ?? "TitleReveal"));
+      const block = `${GENERATED_OVERLAY_START}\n<style id="kanvis-generated-overlay-style">.kanvis-generated-motion{box-sizing:border-box;transform-origin:center}.kanvis-generated-motion svg{width:100%;height:100%;display:block}</style>\n${markup}\n<script id="kanvis-generated-overlay-runtime">(()=>{${runtime}
+const fps=${canvas.fps};const models=${models};
+const nodes=models.map(model=>({model,node:document.getElementById('kanvis-generated-'+model.id)}));
+const render=t=>nodes.forEach(({model,node})=>{if(!node)return;
+const frame=Math.round(t*fps)-Number(node.dataset.startFrame);
+const active=frame>=0&&frame<Number(node.dataset.durationFrames);
+node.style.visibility=active?'visible':'hidden';
+if(active&&node.classList.contains('kanvis-generated-motion'))node.innerHTML=renderMotionComponentSvg({...model,frame});
+});
+window.addEventListener('hf-seek',e=>render(Number(e.detail?.time||0)));render(0)})()</script>\n${GENERATED_OVERLAY_END}`;
       const pattern = new RegExp(`${GENERATED_OVERLAY_START}[\\s\\S]*?${GENERATED_OVERLAY_END}`, "g");
       const withoutOld = source.replace(pattern, "");
       const next = withoutOld.replace(/<\/body>/i, `${block}\n</body>`);
@@ -450,6 +479,22 @@ export class ArtifactStore {
         throw new RevisionConflictError(input.baseRevision, current.artifact.editRevision);
       }
       const next = addArtifactLayer({ artifact: current.artifact, baseRevision: input.baseRevision, layer: input.layer });
+      await this.writeLayerOverrides(current, next);
+      await this.patchEngineHtmlForLayerTiming(current, next);
+      const result = await this.writeNow(next);
+      return { ...result, engineHtmlPatched: this.didLayerTimingChange(current.artifact, next) };
+    });
+  }
+
+  async applyBatch(input: { baseRevision: number; label?: string | undefined; operations: ArtifactBatchOperation[] }): Promise<ResolvedArtifact> {
+    return this.enqueue(async () => {
+      const current = await this.load();
+      if (!current) throw new Error("No Kanvis artifact is available to update.");
+      if (input.baseRevision !== current.artifact.editRevision) {
+        throw new RevisionConflictError(input.baseRevision, current.artifact.editRevision);
+      }
+      const next = applyArtifactBatch({ artifact: current.artifact, ...input });
+      if (next === current.artifact) return current;
       await this.writeLayerOverrides(current, next);
       await this.patchEngineHtmlForLayerTiming(current, next);
       const result = await this.writeNow(next);

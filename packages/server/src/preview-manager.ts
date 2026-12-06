@@ -60,6 +60,10 @@ export class PreviewManager {
     } else {
       this.compositionDir = null;
     }
+    const rootHasIndex = (await stat(rootIndex).catch(() => null))?.isFile();
+    if (!rootHasIndex && !this.compositionDir) {
+      throw new Error("当前工程没有 HyperFrames composition（缺少 index.html / hyperframes-build），改用本地口播底片 + 动效层实时监视器。");
+    }
     const compositionDir = this.compositionDir;
     const port = await reservePort();
     const server = http.createServer(async (request, response) => {

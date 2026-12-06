@@ -50,6 +50,19 @@ const TRANSITION_OPTIONS: Array<{ value: LayerTransition["type"]; label: string 
   { value: "wipe", label: "擦除" },
 ];
 
+const FONT_FAMILY_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: '"KanvisSans", "Noto Sans SC", "Microsoft YaHei UI", sans-serif', label: "思源黑体 · 现代无衬线 (默认)" },
+  { value: '"KanvisYaHei", "Microsoft YaHei", sans-serif', label: "微软雅黑 · 清晰屏显黑体" },
+  { value: '"KanvisImpact", "Impact", "Bahnschrift", "SimHei", sans-serif', label: "力量重黑 · 醒目大标题" },
+  { value: '"KanvisKai", "KaiTi", "STKaiti", serif', label: "人文楷体 · 手写书卷风" },
+  { value: '"KanvisSong", "SimSun", "NSimSun", serif', label: "古典宋体 · 严肃衬线风" },
+  { value: '"KanvisFang", "FangSong", "STFangsong", serif', label: "仿宋刻本 · 杂志清雅风" },
+  { value: '"KanvisDeng", "DengXian", "Microsoft YaHei Light", sans-serif', label: "等线纤巧 · 极简科技风" },
+  { value: '"KanvisMono", "Consolas", "Bahnschrift", "SimHei", monospace', label: "极客代码 · 等宽终端体" },
+];
+
+const COLOR_SWATCHES = ["#FFFFFF", "#F5B841", "#FACC15", "#38BDF8", "#34D399", "#A78BFA", "#FB7185", "#0F172A"];
+
 /**
  * 把 artifact layer 解析到 project.audio 中的对应 AudioItem。
  * 关联顺序：layer.id === audio.id → layer.sourceLayerId === audio.id → layer.id 后缀匹配。
@@ -125,6 +138,16 @@ export function ArtifactInspector({ artifact, layer, selectedLayerCount, onDraft
     if (layer && textDirtyRef.current) onDraftRef.current(layer.id, { text: originalTextRef.current });
   }, [layer?.id]);
 
+  // 找到当前播放头对应的字幕（必须在任何早期 return 之前调用，保持 Hooks 顺序稳定）
+  const activeCaption = useMemo(() => {
+    if (!layer || layer.kind !== "caption") return undefined;
+    const fps = artifact.canvas?.fps ?? 30;
+    const timeMs = (layer.startFrame / fps) * 1000;
+    return project.captions.find((c) => timeMs >= c.startMs && timeMs < c.endMs)
+      ?? project.captions.find((c) => c.startMs >= timeMs)
+      ?? project.captions[0];
+  }, [layer, artifact.canvas?.fps, project.captions]);
+
   if (!layer || !draft) return <div className="artifact-no-parameters"><strong>选择一个画面图层</strong><span>然后调整大小、位置和文案。</span></div>;
   // M1 多选（spec 4.5）：多选状态条——隐藏单图层属性编辑，避免误操作
   if (selectedLayerCount && selectedLayerCount > 1) {
@@ -170,15 +193,6 @@ export function ArtifactInspector({ artifact, layer, selectedLayerCount, onDraft
   const supportsVisualControls = layer.kind === "text" || layer.kind === "shape" || layer.kind === "image" || layer.kind === "video" || layer.kind === "motion-graphic" || layer.kind === "motion-component";
   const isCaptionLayer = layer.kind === "caption";
   const motionItem = layer.kind === "motion-component" ? getMotionCatalogItem(layer.componentId) : undefined;
-  // 找到当前播放头对应的字幕（字幕样式的编辑对象）
-  const activeCaption = useMemo(() => {
-    if (!isCaptionLayer) return undefined;
-    const fps = artifact.canvas?.fps ?? 30;
-    const timeMs = (layer.startFrame / fps) * 1000;
-    return project.captions.find((c) => timeMs >= c.startMs && timeMs < c.endMs)
-      ?? project.captions.find((c) => c.startMs >= timeMs)
-      ?? project.captions[0];
-  }, [isCaptionLayer, layer.startFrame, artifact.canvas?.fps, project.captions]);
 
   return <div className="artifact-layer-inspector">
     <div className="artifact-layer-title"><strong>{layer.name ?? layer.id}</strong><small>{layer.kind}</small></div>
@@ -193,9 +207,194 @@ export function ArtifactInspector({ artifact, layer, selectedLayerCount, onDraft
         {can("objectFit") && (layer.kind === "video" || layer.kind === "image") ? (
           <label className="artifact-layer-field"><span>填充方式</span><select disabled={!can("objectFit")} value={draft.objectFit ?? "cover"} onChange={(event) => { const v = event.target.value as "contain" | "cover" | "fill" | "none" | "scale-down"; updateDraft({ ...draftRef.current!, objectFit: v }); void onCommit(layer.id, { objectFit: v }); }}><option value="cover">覆盖</option><option value="contain">包含</option><option value="fill">拉伸</option><option value="none">原始</option><option value="scale-down">缩小</option></select></label>
         ) : null}
+        {can("x") && can("y") && can("width") && can("height") ? (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+            {[
+              { label: "底部居中字幕", patch: { x: Math.round((artifact.canvas?.width ?? 1920) * 0.12), y: Math.round((artifact.canvas?.height ?? 1080) * 0.85), width: Math.round((artifact.canvas?.width ?? 1920) * 0.76), height: 110 } },
+              { label: "右下画中画 PIP", patch: { x: Math.round((artifact.canvas?.width ?? 1920) * 0.765), y: Math.round((artifact.canvas?.height ?? 1080) * 0.625), width: 374, height: 210 } },
+              { label: "右侧大画幅", patch: { x: Math.round((artifact.canvas?.width ?? 1920) * 0.59), y: 140, width: 730, height: 410 } },
+              { label: "画面居中", patch: { x: Math.round(((artifact.canvas?.width ?? 1920) - draft.width) / 2), y: Math.round(((artifact.canvas?.height ?? 1080) - draft.height) / 2) } },
+            ].map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                style={{ fontSize: 11, padding: "4px 8px", borderRadius: 6, border: "1px solid rgba(148,163,184,0.28)", background: "rgba(30,41,59,0.7)", color: "#e2e8f0", cursor: "pointer" }}
+                onClick={() => {
+                  const next = { ...draftRef.current!, ...preset.patch };
+                  updateDraft(next);
+                  onDraft(layer.id, preset.patch);
+                  void onCommit(layer.id, preset.patch);
+                }}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
         <div className="artifact-layer-time"><span>开始 {(layer.startFrame / (artifact.canvas?.fps ?? 30)).toFixed(2)}s</span><span>持续 {(layer.durationFrames / (artifact.canvas?.fps ?? 30)).toFixed(2)}s</span></div>
       </>
     )}
+
+    {/* 字体与排版 (Typography) — 支持人工调整任意字幕/文字/卡片图层的字体、字号、字重、颜色与对齐 */}
+    {can("textStyle") && (layer.kind === "caption" || layer.kind === "text" || layer.kind === "motion-graphic" || layer.kind === "motion-component")
+      ? section("caption-style", "artifact-caption-style-panel", <Type size={14} />, "字体与排版", draft.textStyle?.fontFamily ? "自定义字体" : "默认思源黑体",
+        <div className="artifact-layer-field-stack" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <label className="artifact-layer-field">
+            <span>字体</span>
+            <select
+              aria-label="选择字体"
+              value={draft.textStyle?.fontFamily ?? FONT_FAMILY_OPTIONS[0]!.value}
+              onChange={(event) => {
+                const nextStyle = { ...(draftRef.current?.textStyle ?? {}), fontFamily: event.target.value };
+                updateDraft({ ...draftRef.current!, textStyle: nextStyle });
+                onDraft(layer.id, { textStyle: nextStyle });
+                void onCommit(layer.id, { textStyle: nextStyle });
+              }}
+            >
+              {FONT_FAMILY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
+          </label>
+          <div className="artifact-layer-grid">
+            <label className="artifact-layer-field">
+              <span>字号 px</span>
+              <input
+                aria-label="字号"
+                type="number"
+                min={14}
+                max={160}
+                step={2}
+                value={draft.textStyle?.fontSize ?? (layer.kind === "caption" ? 40 : 32)}
+                onChange={(event) => {
+                  const sz = Math.max(12, Math.min(200, Number(event.target.value) || 36));
+                  const nextStyle = { ...(draftRef.current?.textStyle ?? {}), fontSize: sz };
+                  updateDraft({ ...draftRef.current!, textStyle: nextStyle });
+                  onDraft(layer.id, { textStyle: nextStyle });
+                  void onCommit(layer.id, { textStyle: nextStyle });
+                }}
+              />
+            </label>
+            <label className="artifact-layer-field">
+              <span>字重</span>
+              <select
+                aria-label="字重"
+                value={String(draft.textStyle?.fontWeight ?? 800)}
+                onChange={(event) => {
+                  const wt = Number(event.target.value) || 700;
+                  const nextStyle = { ...(draftRef.current?.textStyle ?? {}), fontWeight: wt };
+                  updateDraft({ ...draftRef.current!, textStyle: nextStyle });
+                  onDraft(layer.id, { textStyle: nextStyle });
+                  void onCommit(layer.id, { textStyle: nextStyle });
+                }}
+              >
+                <option value="400">常规 400</option>
+                <option value="600">半粗 600</option>
+                <option value="700">粗体 700</option>
+                <option value="800">特粗 800</option>
+                <option value="900">极黑 900</option>
+              </select>
+            </label>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <span style={{ fontSize: 12, color: "#94a3b8" }}>文字颜色</span>
+            <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+              {COLOR_SWATCHES.map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  title={hex}
+                  onClick={() => {
+                    const nextStyle = { ...(draftRef.current?.textStyle ?? {}), color: hex };
+                    updateDraft({ ...draftRef.current!, textStyle: nextStyle });
+                    onDraft(layer.id, { textStyle: nextStyle });
+                    void onCommit(layer.id, { textStyle: nextStyle });
+                  }}
+                  style={{
+                    width: 18,
+                    height: 18,
+                    borderRadius: "50%",
+                    background: hex,
+                    border: (draft.textStyle?.color ?? "#FFFFFF") === hex ? "2px solid #38bdf8" : "1px solid rgba(255,255,255,0.35)",
+                    cursor: "pointer",
+                  }}
+                />
+              ))}
+              <input
+                aria-label="自定义文字颜色"
+                type="color"
+                value={/^#[0-9a-fA-F]{6}$/.test(draft.textStyle?.color ?? "") ? draft.textStyle!.color! : "#ffffff"}
+                onChange={(event) => {
+                  const nextStyle = { ...(draftRef.current?.textStyle ?? {}), color: event.target.value };
+                  updateDraft({ ...draftRef.current!, textStyle: nextStyle });
+                  onDraft(layer.id, { textStyle: nextStyle });
+                  void onCommit(layer.id, { textStyle: nextStyle });
+                }}
+                style={{ width: 22, height: 22, padding: 0, border: "none", background: "transparent", cursor: "pointer" }}
+              />
+            </div>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <span style={{ fontSize: 12, color: "#94a3b8" }}>对齐方式</span>
+            <div style={{ display: "flex", gap: 6 }}>
+              {([
+                { v: "left", l: "居左" },
+                { v: "center", l: "居中" },
+                { v: "right", l: "居右" },
+              ] as const).map((al) => (
+                <button
+                  key={al.v}
+                  type="button"
+                  onClick={() => {
+                    const nextStyle = { ...(draftRef.current?.textStyle ?? {}), textAlign: al.v };
+                    updateDraft({ ...draftRef.current!, textStyle: nextStyle });
+                    onDraft(layer.id, { textStyle: nextStyle });
+                    void onCommit(layer.id, { textStyle: nextStyle });
+                  }}
+                  style={{
+                    fontSize: 11,
+                    padding: "3px 10px",
+                    borderRadius: 6,
+                    border: "1px solid rgba(148,163,184,0.28)",
+                    background: (draft.textStyle?.textAlign ?? "center") === al.v ? "rgba(56,189,248,0.25)" : "rgba(30,41,59,0.6)",
+                    color: "#f8fafc",
+                    cursor: "pointer",
+                  }}
+                >
+                  {al.l}
+                </button>
+              ))}
+            </div>
+          </div>
+          {draft.textStyle ? (
+            <button
+              type="button"
+              className="inspector-reset-style-btn"
+              onClick={() => {
+                const rest = { ...draftRef.current! };
+                delete rest.textStyle;
+                updateDraft(rest);
+                onDraft(layer.id, { textStyle: null });
+                void onCommit(layer.id, { textStyle: null });
+              }}
+            >
+              ↺ 恢复原片默认字体与配色
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+    {/* 动效框内全部文案词条 (Motion Scene Multi-Slot Text Editor) */}
+    {can("motionProps") && Array.isArray((layer.motionProps as { slots?: unknown } | undefined)?.slots) && ((layer.motionProps as { slots: Array<{ key: string; label: string; defaultText: string }> }).slots.length > 0)
+      ? section(
+          "text",
+          "artifact-motion-slots-panel",
+          <Sparkles size={14} />,
+          "动效内全部文案",
+          `${(layer.motionProps as { slots: Array<unknown> }).slots.length} 处可改`,
+          <MotionSceneSlotsEditor layer={layer} onDraft={onDraft} onCommit={onCommit} />,
+        )
+      : null}
 
     {layer.kind === "motion-component" ? section("text", "artifact-motion-panel", <Sparkles size={14} />, motionItem?.source === "external-motion-pack" ? "动效场景" : "动效组件", motionItem?.name ?? layer.componentId ?? "未选择",
       <div className="artifact-layer-field-stack">
@@ -208,7 +407,15 @@ export function ArtifactInspector({ artifact, layer, selectedLayerCount, onDraft
         {Object.entries(motionItem?.propsSchema ?? ((layer.motionProps ?? {})._propsSchema as Record<string, { type: string; label?: string; default?: unknown }> | undefined) ?? {}).filter(([key]) => !key.startsWith("_")).map(([key, schema]) => (
           <label className="artifact-layer-field" key={key}>
             <span>{schema.label ?? key}</span>
-            <input
+            {key === "lines" ? <textarea
+              rows={5}
+              value={String((layer.motionProps ?? {})[key] ?? schema.default ?? "")}
+              onChange={(event) => {
+                const next = { ...(layer.motionProps ?? {}), [key]: event.target.value };
+                updateDraft({ ...draftRef.current!, motionProps: next });
+                void onCommit(layer.id, { motionProps: next });
+              }}
+            /> : <input
               placeholder={["image", "video", "talk", "sequence", "wall-sprites"].includes(schema.type) ? "项目内素材路径" : undefined}
               type={schema.type === "color" ? "color" : schema.type === "number" ? "number" : "text"}
               value={String((layer.motionProps ?? {})[key] ?? schema.default ?? "")}
@@ -217,7 +424,7 @@ export function ArtifactInspector({ artifact, layer, selectedLayerCount, onDraft
                 updateDraft({ ...draftRef.current!, motionProps: next });
                 void onCommit(layer.id, { motionProps: next });
               }}
-            />
+            />}
           </label>
         ))}
       </div>
@@ -284,6 +491,104 @@ export function ArtifactInspector({ artifact, layer, selectedLayerCount, onDraft
       </>
     )}
   </div>;
+}
+
+function MotionSceneSlotsEditor({
+  layer,
+  onDraft,
+  onCommit,
+}: {
+  layer: EditableLayer;
+  onDraft: (layerId: string, patch: EditableLayerPatch) => void;
+  onCommit: (layerId: string, patch: EditableLayerPatch) => Promise<boolean>;
+}) {
+  const mp = (layer.motionProps ?? {}) as {
+    slots?: Array<{ key: string; label: string; defaultText: string }>;
+    textSlots?: Record<string, string>;
+  };
+  const slots = mp.slots ?? [];
+  const [localSlots, setLocalSlots] = useState<Record<string, string>>(() => ({ ...(mp.textSlots ?? {}) }));
+  const localRef = useRef<Record<string, string>>(localSlots);
+  localRef.current = localSlots;
+
+  useEffect(() => {
+    const next = { ...(((layer.motionProps ?? {}) as { textSlots?: Record<string, string> }).textSlots ?? {}) };
+    localRef.current = next;
+    setLocalSlots(next);
+  }, [layer.id, layer.motionProps]);
+
+  const commitSlot = (key: string, value: string) => {
+    const mergedSlots = { ...(mp.textSlots ?? {}), ...localRef.current, [key]: value };
+    const nextMotionProps = { ...(layer.motionProps ?? {}), textSlots: mergedSlots };
+    onDraft(layer.id, { motionProps: nextMotionProps });
+    void onCommit(layer.id, { motionProps: nextMotionProps });
+  };
+
+  const resetAllSlots = () => {
+    const defaults: Record<string, string> = {};
+    for (const s of slots) defaults[s.key] = s.defaultText;
+    localRef.current = defaults;
+    setLocalSlots(defaults);
+    const nextMotionProps = { ...(layer.motionProps ?? {}), textSlots: defaults };
+    onDraft(layer.id, { motionProps: nextMotionProps });
+    void onCommit(layer.id, { motionProps: nextMotionProps });
+  };
+
+  return (
+    <div className="motion-slots-editor">
+      <div className="motion-slots-hint">
+        <span>输入即实时修改画面内对应动效文字，回车或失焦自动保存</span>
+        <button type="button" onClick={resetAllSlots} title="恢复该分镜全部默认文案">重置</button>
+      </div>
+      <div className="motion-slots-list">
+        {slots.map((slot, idx) => {
+          const val = localSlots[slot.key] ?? slot.defaultText;
+          const isMultiline = val.includes("\n") || val.length > 26;
+          return (
+            <label key={slot.key} className="motion-slot-item">
+              <span className="motion-slot-label">
+                <i>#{String(idx + 1).padStart(2, "0")}</i>
+                {slot.defaultText.replace(/\s+/g, " ").slice(0, 14)}
+              </span>
+              {isMultiline ? (
+                <textarea
+                  rows={2}
+                  value={val}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    const nextMap = { ...localRef.current, [slot.key]: nextVal };
+                    localRef.current = nextMap;
+                    setLocalSlots(nextMap);
+                    onDraft(layer.id, { motionProps: { ...(layer.motionProps ?? {}), textSlots: nextMap } });
+                  }}
+                  onBlur={(e) => commitSlot(slot.key, e.target.value)}
+                />
+              ) : (
+                <input
+                  type="text"
+                  value={val}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    const nextMap = { ...localRef.current, [slot.key]: nextVal };
+                    localRef.current = nextMap;
+                    setLocalSlots(nextMap);
+                    onDraft(layer.id, { motionProps: { ...(layer.motionProps ?? {}), textSlots: nextMap } });
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      commitSlot(slot.key, (e.target as HTMLInputElement).value);
+                    }
+                  }}
+                  onBlur={(e) => commitSlot(slot.key, e.target.value)}
+                />
+              )}
+            </label>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 function TransitionControls({ layer, onCommit, section }: {

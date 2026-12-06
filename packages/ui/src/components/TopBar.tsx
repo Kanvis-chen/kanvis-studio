@@ -1,8 +1,8 @@
 import type { Job } from "@visualhyper/core";
-import { AlertTriangle, CheckCircle2, ChevronDown, Cloud, Download, ExternalLink, FileVideo2, FolderOpen, LoaderCircle, PanelLeft, Redo2, Undo2, Workflow, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, Cloud, Download, ExternalLink, FileVideo2, FolderOpen, KeyRound, LoaderCircle, PanelLeft, Redo2, Undo2, Workflow, X } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 
-import { cancelRender, getArtifact, openExistingProject, startRender, type ExportFormat, type ResolvedArtifactClient } from "../api";
+import { cancelRender, getAIConfig, getArtifact, openExistingProject, startRender, type ExportFormat, type ResolvedArtifactClient } from "../api";
 import { isEmbedMode, useEditorStore } from "../store";
 import { KANVIS_HOMEPAGE_URL } from "../website";
 
@@ -29,19 +29,37 @@ export function TopBar() {
   const [projectPath, setProjectPath] = useState("");
   const [openingProject, setOpeningProject] = useState(false);
   const [projectOpenMessage, setProjectOpenMessage] = useState("");
+  const [aiRelayReady, setAiRelayReady] = useState(false);
+  const [aiRelayModel, setAiRelayModel] = useState("");
   const activeRender = useMemo(() => [...project.jobs].reverse().find((job) => job.type === "render" && ["queued", "running"].includes(job.status)), [project.jobs]);
   const trackedRender = useMemo(() => trackedRenderId ? project.jobs.find((job) => job.id === trackedRenderId) : undefined, [project.jobs, trackedRenderId]);
 
   useEffect(() => {
-    const refresh = () => void getArtifact().then((result) => {
+    const refreshAI = () => void getAIConfig().then((cfg) => {
+      setAiRelayReady(Boolean(cfg.baseUrl && cfg.hasApiKey && cfg.model));
+      setAiRelayModel(cfg.model || "");
+    }).catch(() => undefined);
+    refreshAI();
+    window.addEventListener("kanvis:ai-config-changed", refreshAI);
+    return () => window.removeEventListener("kanvis:ai-config-changed", refreshAI);
+  }, []);
+
+  useEffect(() => {
+    const applyResolved = (result: ResolvedArtifactClient | null) => {
       setResolvedArtifact(result);
       setRenderable(exportUnavailableReason(result?.artifact ?? null) === null);
       setArtifactHistory({ undo: Boolean(result?.artifact.history.length), redo: Boolean(result?.artifact.redoStack.length) });
-    }).catch(() => { setResolvedArtifact(null); setRenderable(false); setArtifactHistory({ undo: false, redo: false }); });
+    };
+    const refresh = () => void getArtifact().then(applyResolved).catch(() => { setResolvedArtifact(null); setRenderable(false); setArtifactHistory({ undo: false, redo: false }); });
+    const onArtifactChanged = (event: Event) => {
+      const detail = (event as CustomEvent<ResolvedArtifactClient | null | undefined>).detail;
+      if (detail && typeof detail === "object" && "artifact" in detail) applyResolved(detail);
+      else refresh();
+    };
     refresh();
     const timer = window.setInterval(refresh, 2_000);
-    window.addEventListener("kanvis:artifact-changed", refresh);
-    return () => { window.clearInterval(timer); window.removeEventListener("kanvis:artifact-changed", refresh); };
+    window.addEventListener("kanvis:artifact-changed", onArtifactChanged);
+    return () => { window.clearInterval(timer); window.removeEventListener("kanvis:artifact-changed", onArtifactChanged); };
   }, [project.revision]);
 
   async function handleStartRender() {
@@ -109,7 +127,8 @@ export function TopBar() {
       <div className="topbar-spacer" />
       <div className={`connection-pill ${renderError ? "error" : connection}`}><Cloud size={13} /><span>{renderError || (activeRender ? `${activeRender.message} · ${Math.round(activeRender.progress * 100)}%` : connectionMessage)}</span></div>
       {embedded ? null : <div className="segmented-control" aria-label="视图模式"><button className={mode === "editor" ? "active" : ""} onClick={() => setMode("editor")} type="button"><PanelLeft size={14} />视频工作台</button><button className={mode === "wizard" ? "active" : ""} onClick={() => setMode("wizard")} type="button"><Workflow size={14} />工作流与服务</button></div>}
-      <div className="history-actions"><button aria-label={mode === "editor" ? "撤销特效修改" : "撤销"} disabled={mode === "editor" && !artifactHistory.undo} onClick={() => mode === "editor" ? window.dispatchEvent(new CustomEvent("kanvis:artifact-history", { detail: "undo" })) : void undo()} title="撤销（Ctrl+Z）" type="button"><Undo2 size={16} /></button><button aria-label={mode === "editor" ? "重做特效修改" : "重做"} disabled={mode === "editor" && !artifactHistory.redo} onClick={() => mode === "editor" ? window.dispatchEvent(new CustomEvent("kanvis:artifact-history", { detail: "redo" })) : void redo()} title="重做（Ctrl+Shift+Z / Ctrl+Y）" type="button"><Redo2 size={16} /></button></div>
+      <div className="history-actions"><button aria-label={mode === "editor" ? "撤销特效修改" : "撤销"} disabled={mode === "editor" ? !(artifactHistory.undo || project.history.length) : !project.history.length} onClick={() => mode === "editor" ? window.dispatchEvent(new CustomEvent("kanvis:artifact-history", { detail: "undo" })) : void undo()} title="撤销（Ctrl+Z）" type="button"><Undo2 size={16} /></button><button aria-label={mode === "editor" ? "重做特效修改" : "重做"} disabled={mode === "editor" ? !(artifactHistory.redo || project.redoStack.length) : !project.redoStack.length} onClick={() => mode === "editor" ? window.dispatchEvent(new CustomEvent("kanvis:artifact-history", { detail: "redo" })) : void redo()} title="重做（Ctrl+Shift+Z / Ctrl+Y）" type="button"><Redo2 size={16} /></button></div>
+      {mode === "editor" ? <button className={`topbar-ai-config-btn ${aiRelayReady ? "ready" : ""}`} onClick={() => window.dispatchEvent(new CustomEvent("kanvis:open-ai-config"))} title={aiRelayReady ? `已接入中转站 (${aiRelayModel}) · 点击修改` : "接入你的 API 中转站 (OneAPI / NewAPI / DeepSeek / 千问)"} type="button"><KeyRound size={12} /><span>{aiRelayReady ? (aiRelayModel ? aiRelayModel.slice(0, 12) : "中转站已接") : "模型配置"}</span></button> : null}
       {mode === "editor" ? <button className={`export-button ${activeRender ? "rendering" : ""}`} disabled={!activeRender && !renderable} onClick={() => { if (activeRender) setTrackedRenderId(activeRender.id); setExportOpen(true); }} type="button">{activeRender ? <><LoaderCircle className="spin" size={13} /> 导出 {Math.round(activeRender.progress * 100)}%</> : <>导出视频 <span>{exportFormat.toUpperCase()}</span></>}</button> : null}
       <ExportDialog
         active={Boolean(activeRender)}
@@ -205,6 +224,13 @@ function ExportDialog({ active, artifact, embedded, error, format, job, onCancel
         </div>
         <fieldset className="export-format-options"><legend>导出格式</legend>{formatOptions.map((option) => <label className={format === option.value ? "active" : ""} key={option.value}><input checked={format === option.value} name="export-format" onChange={() => setFormat(option.value)} type="radio" value={option.value} /><span><strong>{option.title}</strong><small>{option.detail}</small></span></label>)}</fieldset>
         <fieldset className="export-quality-options"><legend>画质</legend>{qualityOptions.map((option) => <label className={quality === option.value ? "active" : ""} key={option.value}><input checked={quality === option.value} name="export-quality" onChange={() => setQuality(option.value)} type="radio" value={option.value} /><span><strong>{option.title}</strong><small>{option.detail}</small></span></label>)}</fieldset>
+        {!embedded ? <div className="export-interchange-row">
+          <span>工程互操作（OpenFilm / NLE）：</span>
+          <div>
+            <a download={`${artifact?.artifact.artifactId ?? "kanvis-timeline"}.fcpxml`} href="/api/export/fcpxml?download=1" title="导出 FCPXML 1.9，可直接导入 Final Cut Pro / DaVinci Resolve / Premiere / 剪映">导出 FCPXML</a>
+            <a download="film.html" href="/api/export/openfilm-html?download=1" title="导出 OpenFilm film.html 开放协议工程文件">导出 OpenFilm film.html</a>
+          </div>
+        </div> : null}
         <footer><span>每次导出生成独立文件，不覆盖历史成片。</span><button onClick={onClose} type="button">取消</button><button className="primary" disabled={starting} onClick={onStart} type="button">{starting ? "正在启动…" : "开始导出"}</button></footer>
       </>}
     </section>
